@@ -115484,35 +115484,35 @@ p=o.e
 A.io(n,s,"/notes/documents/releve/"+r,"releve_"+q+"_S"+p+".pdf","application/pdf",A.a4(["semestre_id",b==null?o.d:b,"session",p],t.N,t.z))},
 av6(a){return this.a_y(a,null)},
 zg(a,b){return this.aCV(a,b)},
-aCV(a,b){var s=0,r=A.y(t.H),q,p=2,o=[],n=this,m,l,k,j,i,h,g,f,e,d
-var $async$zg=A.u(function(c,a0){if(c===1){o.push(a0)
-s=p}for(;;)switch(s){case 0:e=n.c
-e.toString
-m=A.ah(e,!1,t.i)
+aCV(a,b){var s=0,r=A.y(t.H),q,p=2,o=[],n=this,m,l,k,j,i,h,g,f,e,d,c
+var $async$zg=A.u(function(a0,a1){if(a0===1){o.push(a1)
+s=p}for(;;)switch(s){case 0:d=n.c
+d.toString
+m=A.ah(d,!1,t.i)
 l=b
-g=a.h(0,"inscription_id")
-if(g==null)g=a.h(0,"id")
-if(l==null||g==null){s=1
+f=a.h(0,"inscription_id")
+k=f==null?a.h(0,"id"):f
+if(l==null||k==null){s=1
 break}p=4
-e=t.z
+d=t.z
 s=7
-return A.l(A.iE(A.a([m.a.eX("/notes/resultats/",A.a4(["semestre_id",l,"session",n.e],t.N,e)),m.a.eM("/notes/parametres")],t.RD),e),$async$zg)
-case 7:k=a0
-e=t.P
-j=e.a(J.ak(k,0))
-i=e.a(J.ak(k,1))
-e=n.c
-if(e==null){s=1
+return A.l(A.iE(A.a([m.a.eX("/notes/resultats/"+A.b(k),A.a4(["semestre_id",l,"session",n.e],t.N,d)),m.a.eM("/notes/parametres")],t.RD),d),$async$zg)
+case 7:j=a1
+d=t.P
+i=d.a(J.ak(j,0))
+h=d.a(J.ak(j,1))
+d=n.c
+if(d==null){s=1
 break}s=8
-return A.l(A.d6(null,null,!0,null,new A.aNj(j,i),e,null,!0,t.H),$async$zg)
+return A.l(A.d6(null,null,!0,null,new A.aNj(i,h),d,null,!0,t.H),$async$zg)
 case 8:p=2
 s=6
 break
 case 4:p=3
-d=o.pop()
-h=A.W(d)
-e=n.c
-if(e!=null)A.aI(e,J.az(h),!0)
+c=o.pop()
+g=A.W(c)
+d=n.c
+if(d!=null)A.aI(d,J.az(g),!0)
 s=6
 break
 case 3:s=2

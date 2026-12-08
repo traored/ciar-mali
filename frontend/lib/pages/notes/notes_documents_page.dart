@@ -249,7 +249,7 @@ class _NotesDocumentsPageState extends State<NotesDocumentsPage> {
     if (sid == null || inscriptionId == null) return;
     try {
       final results = await Future.wait([
-        app.api.get('/notes/resultats/', {
+        app.api.get('/notes/resultats/$inscriptionId', {
           'semestre_id': sid,
           'session': _session,
         }),
