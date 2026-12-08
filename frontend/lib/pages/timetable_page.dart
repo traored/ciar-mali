@@ -66,6 +66,7 @@ class _TimetablePageState extends State<TimetablePage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final app = context.watch<AppState>();
     if (!_initialise) {
       _initialise = true;
       _defilementGlobalHTete.addListener(
@@ -74,7 +75,6 @@ class _TimetablePageState extends State<TimetablePage> {
       _defilementGlobalHCorps.addListener(
         () => _synchroniserHorizontal(_defilementGlobalHCorps, _defilementGlobalHTete),
       );
-      final app = context.read<AppState>();
       _mode = app.estEnseignant
           ? 'enseignant'
           : app.estEtudiant
@@ -83,6 +83,10 @@ class _TimetablePageState extends State<TimetablePage> {
       _parite = _pariteCourante();
       _cibleId = _premiereCible(app);
       _charger(autoNiveau: !app.estEnseignant && !app.estEtudiant);
+      return;
+    }
+    if (_semestreCharge != app.semestreId || _semaineChargee != app.semaine) {
+      _charger(autoNiveau: !_cibleManuelle && !app.estEnseignant && !app.estEtudiant);
     }
   }
 
