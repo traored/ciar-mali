@@ -8,6 +8,7 @@ import '../../theme.dart';
 import '../../widgets/apercu_pdf.dart';
 import '../../widgets/ui.dart';
 import 'commun.dart';
+import 'dialogue_detail_resultat.dart';
 
 /// Module 7 — Documents : relevés, PV de délibération et attestations.
 class NotesDocumentsPage extends StatefulWidget {
@@ -236,6 +237,39 @@ class _NotesDocumentsPageState extends State<NotesDocumentsPage> {
         'session': _session,
       },
     );
+  }
+
+  Future<void> _voirDetailResultat(
+    Map<String, dynamic> inscription, {
+    int? semestreId,
+  }) async {
+    final app = context.read<AppState>();
+    final sid = semestreId ?? _semestreId;
+    final inscriptionId = inscription['inscription_id'] ?? inscription['id'];
+    if (sid == null || inscriptionId == null) return;
+    try {
+      final results = await Future.wait([
+        app.api.get('/notes/resultats/', {
+          'semestre_id': sid,
+          'session': _session,
+        }),
+        app.api.get('/notes/parametres'),
+      ]);
+      final donnees = results[0] as Map<String, dynamic>;
+      final params = results[1] as Map<String, dynamic>;
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => DialogueDetailResultat(
+          donnees: donnees,
+          compensation: params['compensation_ecue'] as bool? ?? true,
+          compensationInterUe: params['compensation_inter_ue'] as bool? ?? true,
+          ponderation: params['ponderation_ecue'] as bool? ?? false,
+        ),
+      );
+    } catch (e) {
+      if (mounted) afficherMessage(context, e.toString(), erreur: true);
+    }
   }
 
   void _telechargerRelevePassage(Map<String, dynamic> inscription) {
@@ -912,15 +946,20 @@ class _NotesDocumentsPageState extends State<NotesDocumentsPage> {
                                                 app,
                                                 inscription,
                                               )) ...[
-                                            _boutonApercu(
-                                              'releve-${inscription['inscription_id'] ?? inscription['id']}-${semestre['id']}',
-                                              semestre['id'] is int
-                                                  ? () => _apercuReleve(
+                                            IconButton(
+                                              tooltip: 'Voir détail',
+                                              visualDensity: VisualDensity.compact,
+                                              onPressed: semestre['id'] is int
+                                                  ? () => _voirDetailResultat(
                                                       inscription,
                                                       semestreId:
                                                           semestre['id'] as int,
                                                     )
                                                   : null,
+                                              icon: const Icon(
+                                                Icons.visibility_outlined,
+                                                size: 18,
+                                              ),
                                             ),
                                             TextButton.icon(
                                               onPressed: semestre['id'] is int
