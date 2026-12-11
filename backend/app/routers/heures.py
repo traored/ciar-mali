@@ -550,6 +550,7 @@ def lignes_heures(
                 "prenom": enseignant.prenom or "",
                 "nom_famille": enseignant.nom or "",
                 "matricule": enseignant.matricule or "",
+                "grade": enseignant.grade or "",
                 "email": enseignant.email,
                 "departement": enseignant.departement_nom,
                 "statut": enseignant.statut,

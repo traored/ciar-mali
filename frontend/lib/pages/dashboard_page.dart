@@ -335,7 +335,7 @@ class _DashboardPageState extends State<DashboardPage> {
               DropdownMenuItem<String>(
                 value: periode,
                 child: Text(
-                  '${libellePeriodeFiltre(periode)} Â· ${app.anneeCourante}',
+                  '${libellePeriodeFiltre(periode)} · ${app.anneeCourante}',
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 13),
                 ),
@@ -344,7 +344,7 @@ class _DashboardPageState extends State<DashboardPage> {
             DropdownMenuItem<String>(
               value: 'id:${semestre['id']}',
               child: Text(
-                '${semestre['nom']} Â· ${semestre['annee']}',
+                '${semestre['nom']} · ${semestre['annee']}',
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 13),
               ),
@@ -490,9 +490,9 @@ class _DashboardPageState extends State<DashboardPage> {
               titre: 'Tableau de bord',
               sousTitre: semestre == null
                   ? "Vue d'ensemble de l'activité académique."
-                  : '${semestre['nom']} Â· ${semestre['annee']} â€” '
+                  : '${semestre['nom']} · ${semestre['annee']} — '
                       '${app.libelleSemaine(app.semaine)}'
-                      '${libelleNiveaux.isEmpty ? '' : ' Â· $libelleNiveaux'}',
+                      '${libelleNiveaux.isEmpty ? '' : ' · $libelleNiveaux'}',
               actions: [
                 OutlinedButton.icon(
                   onPressed: _charger,
@@ -545,9 +545,9 @@ class _DashboardPageState extends State<DashboardPage> {
                     ),
                   Text(
                     _niveauId == null
-                        ? 'Toutes les sÃ©ances des semestres ${libellePeriodeFiltre(_parite ?? periodeDeSemestre(null)).toLowerCase()} '
+                        ? 'Toutes les séances des semestres ${libellePeriodeFiltre(_parite ?? periodeDeSemestre(null)).toLowerCase()} '
                             '${app.anneeCourante}'
-                        : 'Niveau du semestre sÃ©lectionnÃ©',
+                        : 'Niveau du semestre sélectionné',
                     style: const TextStyle(
                       fontSize: 11.5,
                       color: AppCouleurs.texteDoux,
@@ -567,7 +567,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 child: EtatVide(
                   message: _erreur!,
                   icone: Icons.cloud_off_outlined,
-                  action: ElevatedButton(onPressed: _charger, child: const Text('RÃ©essayer')),
+                  action: ElevatedButton(onPressed: _charger, child: const Text('Réessayer')),
                 ),
               )
             else if (_donnees != null)
@@ -589,7 +589,7 @@ class _DashboardPageState extends State<DashboardPage> {
     final resumeHeures = ((resumeSemaine['heures'] as num?) ?? 0).toDouble();
     final libelleSemestre = semestreDonnees.isEmpty
         ? 'Semestre inconnu'
-        : '${semestreDonnees['nom']} Â· ${semestreDonnees['annee']}';
+        : '${semestreDonnees['nom']} · ${semestreDonnees['annee']}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -602,30 +602,30 @@ class _DashboardPageState extends State<DashboardPage> {
             final taille = (largeur - espace * (colonnes - 1)) / colonnes;
             final cartes = [
               CarteIndicateur(
-                libelle: 'SÃ©ances planifiÃ©es',
+                libelle: 'Séances planifiées',
                 valeur: '${indicateurs['seances']}',
                 detail: 'Toutes semaines confondues',
                 icone: Icons.event_note_outlined,
                 couleur: AppCouleurs.bleu,
               ),
               CarteIndicateur(
-                libelle: 'Heures planifiÃ©es',
+                libelle: 'Heures planifiées',
                 valeur: formaterHeures((indicateurs['heures_planifiees'] as num?) ?? 0),
                 detail: 'Toutes semaines confondues',
                 icone: Icons.schedule_outlined,
                 couleur: AppCouleurs.teal,
               ),
               CarteIndicateur(
-                libelle: 'Heures effectuÃ©es',
+                libelle: 'Heures effectuées',
                 valeur: formaterHeures((indicateurs['heures_effectuees'] as num?) ?? 0),
-                detail: '${indicateurs['taux_realisation']} % de rÃ©alisation',
+                detail: '${indicateurs['taux_realisation']} % de réalisation',
                 icone: Icons.task_alt_outlined,
                 couleur: AppCouleurs.vert,
               ),
               CarteIndicateur(
                 libelle: 'Enseignants actifs',
                 valeur: '${indicateurs['enseignants']}',
-                detail: '${indicateurs['groupes']} groupes Â· ${indicateurs['salles']} salles',
+                detail: '${indicateurs['groupes']} groupes · ${indicateurs['salles']} salles',
                 icone: Icons.groups_2_outlined,
                 couleur: AppCouleurs.violet,
               ),
@@ -644,14 +644,14 @@ class _DashboardPageState extends State<DashboardPage> {
           builder: (context, contraintes) {
             final graphe = CarteSection(
               titre: 'Charge de la semaine $semaineCourante'
-                  '${libelleNiveaux.isEmpty ? '' : ' Â· $libelleNiveaux'}',
-              sousTitre: 'Heures de cours programmÃ©es par jour â€” $libelleSemestre Â· '
+                  '${libelleNiveaux.isEmpty ? '' : ' · $libelleNiveaux'}',
+              sousTitre: 'Heures de cours programmées par jour — $libelleSemestre · '
                   '${app.libelleSemaine(semaineCourante)}.',
               child: _grapheCharge(charge),
             );
             final alertesCarte = CarteSection(
               titre: 'Alertes',
-              sousTitre: 'Points de vigilance dÃ©tectÃ©s automatiquement.',
+              sousTitre: 'Points de vigilance détectés automatiquement.',
               child: alertes.isEmpty
                   ? const Padding(
                       padding: EdgeInsets.symmetric(vertical: 24),
@@ -712,10 +712,10 @@ class _DashboardPageState extends State<DashboardPage> {
         ),
         const SizedBox(height: 18),
         CarteSection(
-          titre: 'SÃ©ances de la semaine $semaineCourante'
-              '${libelleNiveaux.isEmpty ? '' : ' Â· $libelleNiveaux'}',
-          sousTitre: '$libelleSemestre Â· ${app.libelleSemaine(semaineCourante)} â€” '
-              'toutes les sÃ©ances non annulÃ©es.',
+          titre: 'Séances de la semaine $semaineCourante'
+              '${libelleNiveaux.isEmpty ? '' : ' · $libelleNiveaux'}',
+          sousTitre: '$libelleSemestre · ${app.libelleSemaine(semaineCourante)} — '
+              'toutes les séances non annulées.',
           action: TextButton.icon(
             onPressed: () => _charger(),
             icon: const Icon(Icons.refresh, size: 16),
@@ -723,7 +723,7 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
           child: seances.isEmpty
               ? const EtatVide(
-                  message: 'Aucune sÃ©ance programmÃ©e pour cette semaine.',
+                  message: 'Aucune séance programmée pour cette semaine.',
                   icone: Icons.event_busy_outlined,
                 )
               : Column(
@@ -744,7 +744,7 @@ class _DashboardPageState extends State<DashboardPage> {
                         columns: const [
                           DataColumn(label: Text('NIVEAU')),
                           DataColumn(label: Text('SEMESTRE')),
-                          DataColumn(label: Text('ANNÃ‰E')),
+                          DataColumn(label: Text('ANNÉE')),
                           DataColumn(label: Text('SEMAINE')),
                           DataColumn(label: Text('JOUR')),
                           DataColumn(label: Text('HORAIRE')),
@@ -763,7 +763,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                   SizedBox(
                                     width: 140,
                                     child: Text(
-                                      '${seance['niveau'] ?? 'â€”'}',
+                                      '${seance['niveau'] ?? '—'}',
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
@@ -780,19 +780,19 @@ class _DashboardPageState extends State<DashboardPage> {
                                 DataCell(Text('${seance['annee'] ?? ''}')),
                                 DataCell(Text('S${seance['semaine'] ?? semaineCourante}')),
                                 DataCell(Text(_jour(seance['jour'] as int?))),
-                                DataCell(Text('${seance['debut']} â€“ ${seance['fin']}')),
+                                DataCell(Text('${seance['debut']} — ${seance['fin']}')),
                                 DataCell(
                                   SizedBox(
                                     width: 190,
                                     child: Text(
-                                      '${seance['ecue']} Â· ${seance['ecue_nom']}',
+                                      '${seance['ecue']} · ${seance['ecue_nom']}',
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
                                 ),
                                 DataCell(Pastille('${seance['type']}', couleur: _couleurType('${seance['type']}'))),
                                 DataCell(Text('${seance['groupes']}')),
-                                DataCell(Text('${seance['salle'] ?? 'â€”'}')),
+                                DataCell(Text('${seance['salle'] ?? '—'}')),
                                 DataCell(
                                   SizedBox(
                                     width: 150,
@@ -817,9 +817,9 @@ class _DashboardPageState extends State<DashboardPage> {
                     const SizedBox(height: 10),
                     Text(
                       'Total semaine $semaineCourante : '
-                      '${resumeSemaine['seances'] ?? seances.length} sÃ©ance(s), '
-                      '${formaterHeures(resumeHeures)} programmÃ©es â€” sÃ©ances annulÃ©es exclues. '
-                      'Faites dÃ©filer horizontalement pour voir toutes les colonnes.',
+                      '${resumeSemaine['seances'] ?? seances.length} séance(s), '
+                      '${formaterHeures(resumeHeures)} programmées — séances annulées exclues. '
+                      'Faites défiler horizontalement pour voir toutes les colonnes.',
                       style: const TextStyle(
                         fontSize: 11.5,
                         color: AppCouleurs.texteDoux,
@@ -849,7 +849,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   Text(
-                    valeurs[i] == 0 ? 'â€”' : formaterHeures(valeurs[i]),
+                    valeurs[i] == 0 ? '—' : formaterHeures(valeurs[i]),
                     style: const TextStyle(fontSize: 10.5, color: AppCouleurs.texteDoux, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 6),
@@ -884,7 +884,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
   String _jour(int? jour) {
     const jours = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
-    if (jour == null || jour < 0 || jour >= jours.length) return 'â€”';
+    if (jour == null || jour < 0 || jour >= jours.length) return '—';
     return jours[jour];
   }
 
