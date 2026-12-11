@@ -4,6 +4,8 @@ from io import BytesIO
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
+from reportlab.graphics.shapes import Drawing, String
+from reportlab.graphics.charts.barcharts import VerticalBarChart
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -882,4 +884,154 @@ def generer_pdf_edt_individuels(rapport: dict, db: Session) -> tuple[BytesIO, st
     annee = str(rapport.get("annee") or "").replace(" ", "") or "toutes"
     periode = str(rapport.get("periode") or "impairs")
     nom = f"emplois_du_temps_individuels_{annee}_{periode}_{suffixe_type}.pdf"
+    return tampon, nom
+
+
+def _tableau_simple(entetes: list[str], lignes: list[list], col_widths: list[float]) -> Table:
+    data = [entetes] + lignes
+    table = Table(data, colWidths=col_widths, repeatRows=1)
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), BLEU),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 8),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, GRIS]),
+        ("GRID", (0, 0), (-1, -1), 0.4, GRIS_BORD),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    return table
+
+
+def generer_pdf_rapport_activites(rapport: dict) -> tuple[BytesIO, str]:
+    """Rapport d'activités du tableau de bord (PDF)."""
+    tampon = BytesIO()
+    doc = SimpleDocTemplate(
+        tampon,
+        pagesize=A4,
+        leftMargin=1.5 * cm,
+        rightMargin=1.5 * cm,
+        topMargin=1.4 * cm,
+        bottomMargin=1.4 * cm,
+        title="Rapport d'activités",
+    )
+    styles = _styles()
+    styles_local = {
+        "titre_section": ParagraphStyle("titre_section", parent=styles["sous_titre"], fontSize=11, leading=14, textColor=BLEU, spaceBefore=8, spaceAfter=4),
+        "normal": ParagraphStyle("normal_ra", parent=styles["sous_titre"], fontSize=9, leading=12, spaceAfter=2),
+    }
+    elements = [
+        Paragraph("Rapport d'activités", styles["titre"]),
+        Paragraph(
+            f"{escape(str(rapport.get('libelle') or ''))} — généré le {datetime.now().strftime('%d/%m/%Y')}",
+            styles["sous_titre"],
+        ),
+        Spacer(1, 8),
+    ]
+
+    # Résumé global
+    elements.append(Paragraph("Synthèse", styles_local["titre_section"]))
+    total_aff = rapport.get("total_heures_affectees", 0) or 0
+    total_eff = rapport.get("total_heures_effectuees", 0) or 0
+    taux = rapport.get("taux_realisation", 0) or 0
+    resume = [
+        ["Indicateur", "Valeur"],
+        ["Nombre total d'enseignants programmés", str(rapport.get("total_enseignants_programmes", 0))],
+        ["Nombre total d'heures affectées (planifiées)", f"{total_aff:g} h"],
+        ["Nombre total d'heures effectuées", f"{total_eff:g} h"],
+        ["Pourcentage des heures effectuées", f"{taux:g} %"],
+    ]
+    t = Table(resume, colWidths=[11 * cm, 5 * cm])
+    t.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), BLEU),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTNAME", (0, 1), (0, -1), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, GRIS]),
+        ("GRID", (0, 0), (-1, -1), 0.4, GRIS_BORD),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    elements.append(t)
+
+    # Histogramme heures par mois
+    elements.append(Paragraph("Volumes horaires effectués par mois", styles_local["titre_section"]))
+    heures_par_mois = rapport.get("heures_par_mois") or []
+    if heures_par_mois:
+        drawing = Drawing(400, 200)
+        bc = VerticalBarChart()
+        bc.x = 40
+        bc.y = 30
+        bc.height = 140
+        bc.width = 330
+        bc.data = [[float(x.get("heures") or 0) for x in heures_par_mois]]
+        bc.categoryAxis.categoryNames = [str(x.get("mois") or "") for x in heures_par_mois]
+        bc.categoryAxis.labels.angle = 30
+        bc.categoryAxis.labels.fontSize = 7
+        bc.categoryAxis.labels.dy = -10
+        bc.valueAxis.valueMin = 0
+        max_val = max((float(x.get("heures") or 0) for x in heures_par_mois), default=1)
+        bc.valueAxis.valueMax = max(1, max_val * 1.15)
+        bc.valueAxis.labels.fontSize = 7
+        bc.bars[0].fillColor = BLEU
+        bc.bars[0].strokeColor = BLEU
+        bc.barLabelFormat = '%g'
+        bc.barLabels.fontSize = 6
+        bc.barLabels.nudge = 5
+        drawing.add(bc)
+        drawing.add(String(10, 185, "Heures effectuées", fontSize=8, fillColor=BLEU))
+        elements.append(drawing)
+    else:
+        elements.append(Paragraph("Aucune heure effectuée enregistrée sur la période.", styles_local["normal"]))
+
+    # Enseignants par niveau
+    elements.append(Paragraph("Nombre d'enseignants par niveau", styles_local["titre_section"]))
+    epn = rapport.get("enseignants_par_niveau") or []
+    if epn:
+        elements.append(_tableau_simple(
+            ["Niveau", "Nombre d'enseignants programmés"],
+            [[str(x.get("niveau") or "—"), str(x.get("nombre") or 0)] for x in epn],
+            [11 * cm, 5 * cm],
+        ))
+    else:
+        elements.append(Paragraph("Aucune donnée.", styles_local["normal"]))
+
+    # ECUE avec enseignants affectés
+    elements.append(Paragraph("ECUE avec des enseignants affectés", styles_local["titre_section"]))
+    ecues = rapport.get("ecues_affectees") or []
+    if ecues:
+        elements.append(_tableau_simple(
+            ["Code ECUE", "Intitulé ECUE", "Enseignants affectés"],
+            [[str(x.get("code") or ""), Paragraph(escape(str(x.get("nom") or "")), styles["cellule"]), Paragraph(escape(str(x.get("enseignants") or "")), styles["cellule"])] for x in ecues],
+            [2.5 * cm, 6.5 * cm, 7 * cm],
+        ))
+    else:
+        elements.append(Paragraph("Aucun ECUE avec enseignant affecté.", styles_local["normal"]))
+
+    # Progressions par ECUE
+    elements.append(Paragraph("Progressions par ECUE", styles_local["titre_section"]))
+    progs = rapport.get("progressions") or []
+    if progs:
+        rows = []
+        for x in progs:
+            rows.append([
+                str(x.get("code") or ""),
+                Paragraph(escape(str(x.get("nom") or "")), styles["cellule"]),
+                f"{float(x.get('planifiees') or 0):g} h",
+                f"{float(x.get('effectuees') or 0):g} h",
+                f"{float(x.get('taux') or 0):g} %",
+            ])
+        elements.append(_tableau_simple(
+            ["Code ECUE", "Intitulé ECUE", "Heures affectées", "Heures effectuées", "Progression"],
+            rows,
+            [2.2 * cm, 6.8 * cm, 2.3 * cm, 2.3 * cm, 2.4 * cm],
+        ))
+    else:
+        elements.append(Paragraph("Aucune donnée de progression.", styles_local["normal"]))
+
+    doc.build(elements)
+    tampon.seek(0)
+    nom = f"rapport_activites_{datetime.now().strftime('%Y%m%d')}.pdf"
     return tampon, nom

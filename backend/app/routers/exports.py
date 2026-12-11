@@ -12,11 +12,12 @@ from ..edt_individuels import (
     normaliser_periode,
     rapport_edt_individuels,
 )
-from ..models import Utilisateur
+from ..models import Affectation, Niveau, Seance, Semestre, UE, Utilisateur
 from ..pdf_export import (
     generer_pdf_edt_individuels,
     generer_pdf_emploi,
     generer_pdf_heures,
+    generer_pdf_rapport_activites,
 )
 from ..security import admin_ou_gestionnaire, enseignant_seul, utilisateur_courant
 
@@ -295,5 +296,177 @@ def export_heures_csv(
     return StreamingResponse(
         BytesIO(contenu),
         media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{nom}"'},
+    )
+
+
+def _date_seance(seance, semestre):
+    """Date approximative d'une séance (début semestre + semaine + jour)."""
+    base = None
+    if semestre and getattr(semestre, 'date_debut', None):
+        base = semestre.date_debut
+    if base is None:
+        return None
+    try:
+        from datetime import timedelta
+        jour = seance.creneau.jour if seance.creneau else 0
+        return base + timedelta(days=max(0, (int(seance.semaine or 1) - 1) * 7 + int(jour)))
+    except Exception:
+        return None
+
+
+@router.get("/rapport-activites")
+def export_rapport_activites(
+    semestre_id: int | None = Query(None),
+    semestre_numero: int | None = Query(None, ge=1, le=10),
+    annee: str | None = Query(None),
+    parite: str | None = Query(None),
+    niveau_id: int | None = Query(None),
+    db: Session = Depends(get_db),
+    utilisateur: Utilisateur = Depends(utilisateur_courant),
+):
+    if utilisateur.role == "enseignant":
+        from fastapi import HTTPException
+        raise HTTPException(403, "Réservé à l'administration.")
+
+    donnees = _rapport_heures_export(
+        db,
+        utilisateur,
+        semestre_id=semestre_id,
+        semestre_numero=semestre_numero,
+        annee=annee,
+        parite=parite,
+    )
+    libelle, _ = _description_export_heures(
+        donnees,
+        semestre_numero=semestre_numero,
+        parite=parite,
+        extension="pdf",
+    )
+
+    semestres_data = donnees.get("semestres") or []
+    ids_semestres = [s.get("id") for s in semestres_data if s.get("id")]
+    semestres_cibles = db.query(Semestre).filter(Semestre.id.in_(ids_semestres)).all() if ids_semestres else []
+    semestres_par_id = {s.id: s for s in semestres_cibles}
+
+    requete = db.query(Seance).filter(Seance.semestre_id.in_(ids_semestres)) if ids_semestres else db.query(Seance).filter(Seance.id == -1)
+    seances = requete.all()
+    if niveau_id is not None:
+        seances = [s for s in seances if niveau_id in s.niveau_ids]
+
+    seances_non_annulees = [s for s in seances if s.statut != "annulee"]
+    enseignants_programmes = {s.enseignant_id for s in seances_non_annulees if s.enseignant_id}
+
+    # Enseignants par niveau
+    enseignants_par_niveau_map: dict[str, set[int]] = {}
+    for s in seances_non_annulees:
+        if not s.enseignant_id:
+            continue
+        niveaux = []
+        for g in (s.groupes or []):
+            if g.niveau and g.niveau.nom:
+                if niveau_id is not None and g.niveau_id != niveau_id:
+                    continue
+                niveaux.append(g.niveau.nom)
+        if not niveaux:
+            for nid in (s.niveau_ids or []):
+                if niveau_id is not None and nid != niveau_id:
+                    continue
+                n = db.get(Niveau, nid)
+                if n and n.nom:
+                    niveaux.append(n.nom)
+        for nom_niv in set(niveaux):
+            enseignants_par_niveau_map.setdefault(nom_niv, set()).add(s.enseignant_id)
+    enseignants_par_niveau = [
+        {"niveau": nom, "nombre": len(ids)}
+        for nom, ids in sorted(enseignants_par_niveau_map.items())
+    ]
+
+    # ECUE avec enseignants affectés
+    ues = db.query(UE).filter(UE.semestre_id.in_(ids_semestres)).all() if ids_semestres else []
+    if niveau_id is not None:
+        ues = [ue for ue in ues if niveau_id in ue.niveau_ids]
+    ecue_ids = {ecue.id for ue in ues for ecue in ue.ecues}
+    affectations = db.query(Affectation).filter(Affectation.semestre_id.in_(ids_semestres)).all() if ids_semestres else []
+    affectations = [a for a in affectations if a.ecue_id in ecue_ids]
+    aff_par_ecue: dict[int, list] = {}
+    for a in affectations:
+        aff_par_ecue.setdefault(a.ecue_id, []).append(a)
+
+    ecues_affectees = []
+    for ue in ues:
+        for ecue in sorted(ue.ecues, key=lambda e: (e.code or '', e.nom or '')):
+            affs = aff_par_ecue.get(ecue.id, [])
+            noms = []
+            vus = set()
+            for a in affs:
+                if a.enseignant and a.enseignant.id not in vus:
+                    vus.add(a.enseignant.id)
+                    noms.append(a.enseignant.nom_complet)
+            if noms:
+                ecues_affectees.append({
+                    "code": ecue.code or "",
+                    "nom": ecue.nom or "",
+                    "enseignants": ", ".join(noms),
+                    "nb_enseignants": len(noms),
+                })
+
+    # Progressions par ECUE
+    prog_map: dict[tuple, dict] = {}
+    for ligne in donnees.get("lignes", []):
+        for ecue in (ligne.get("ecues") or []):
+            cle = (ecue.get("code") or "", ecue.get("nom") or "")
+            item = prog_map.setdefault(cle, {"code": cle[0], "nom": cle[1], "planifiees": 0.0, "effectuees": 0.0})
+            item["planifiees"] += float(ecue.get("planifiees") or 0)
+            item["effectuees"] += float(ecue.get("effectuees") or 0)
+    progressions = []
+    for item in prog_map.values():
+        p = round(item["planifiees"], 1)
+        e = round(item["effectuees"], 1)
+        progressions.append({
+            "code": item["code"], "nom": item["nom"],
+            "planifiees": p, "effectuees": e,
+            "taux": round((e / p * 100), 1) if p else 0.0,
+        })
+    progressions.sort(key=lambda x: (x["code"], x["nom"]))
+
+    # Heures effectuées par mois
+    mois_map: dict[str, float] = {}
+    mois_ordre: dict[str, tuple] = {}
+    mois_noms = ["", "Jan", "Fév", "Mar", "Avr", "Mai", "Juin", "Juil", "Août", "Sep", "Oct", "Nov", "Déc"]
+    for s in seances:
+        if s.statut != "effectuee":
+            continue
+        dt = _date_seance(s, semestres_par_id.get(s.semestre_id))
+        if dt is None:
+            continue
+        cle = f"{dt.year}-{dt.month:02d}"
+        mois_map[cle] = mois_map.get(cle, 0.0) + float(s.duree or 0)
+        mois_ordre[cle] = (dt.year, dt.month)
+    heures_par_mois = []
+    for cle in sorted(mois_map.keys(), key=lambda k: mois_ordre.get(k, (0, 0))):
+        y, m = mois_ordre[cle]
+        heures_par_mois.append({"mois": f"{mois_noms[m]} {y}", "heures": round(mois_map[cle], 1)})
+
+    lignes = donnees.get("lignes", [])
+    total_heures_affectees = round(sum(float(l.get("planifiees") or 0) for l in lignes), 1)
+    total_heures_effectuees = round(sum(float(l.get("effectuees") or 0) for l in lignes), 1)
+    taux_realisation = round((total_heures_effectuees / total_heures_affectees * 100), 1) if total_heures_affectees else 0.0
+
+    rapport = {
+        "libelle": libelle,
+        "total_enseignants_programmes": len(enseignants_programmes),
+        "enseignants_par_niveau": enseignants_par_niveau,
+        "ecues_affectees": ecues_affectees,
+        "progressions": progressions,
+        "heures_par_mois": heures_par_mois,
+        "total_heures_affectees": total_heures_affectees,
+        "total_heures_effectuees": total_heures_effectuees,
+        "taux_realisation": taux_realisation,
+    }
+    tampon, nom = generer_pdf_rapport_activites(rapport)
+    return StreamingResponse(
+        tampon,
+        media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{nom}"'},
     )

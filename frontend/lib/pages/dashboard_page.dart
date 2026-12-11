@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../state/app_state.dart';
@@ -8,10 +8,10 @@ import '../theme.dart';
 import '../widgets/ui.dart';
 import 'notes/commun.dart';
 
-/// Identifiants des niveaux rattachés à [semestreId].
+/// Identifiants des niveaux rattachÃ©s Ã  [semestreId].
 ///
-/// Les UE portent la relation la plus fiable. Le nom du semestre (« Master 1 -
-/// Semestre 1 », « Ingénieur 5 - Semestre 2 ») sert de repli pour les niveaux
+/// Les UE portent la relation la plus fiable. Le nom du semestre (Â« Master 1 -
+/// Semestre 1 Â», Â« IngÃ©nieur 5 - Semestre 2 Â») sert de repli pour les niveaux
 /// sans UE, comme dans la recherche du semestre courant d'un niveau.
 List<int> _idsNiveauxDuSemestre(AppState app, int semestreId) {
   final ids = <int>{};
@@ -54,11 +54,11 @@ List<int> _idsNiveauxDuSemestre(AppState app, int semestreId) {
   return ids.toList();
 }
 
-/// Niveau à afficher quand on ouvre [semestreId].
+/// Niveau Ã  afficher quand on ouvre [semestreId].
 ///
-/// Le niveau déjà choisi est conservé lorsqu'il appartient au semestre ; sinon
-/// on prend le premier niveau du référentiel (tri filière/ordre), ce qui donne
-/// une sélection stable et cohérente avec le sélecteur de niveau.
+/// Le niveau dÃ©jÃ  choisi est conservÃ© lorsqu'il appartient au semestre ; sinon
+/// on prend le premier niveau du rÃ©fÃ©rentiel (tri filiÃ¨re/ordre), ce qui donne
+/// une sÃ©lection stable et cohÃ©rente avec le sÃ©lecteur de niveau.
 int? _niveauParDefautDuSemestre(
   AppState app,
   int? semestreId, {
@@ -78,7 +78,7 @@ int? _niveauParDefautDuSemestre(
   return restants.isEmpty ? null : restants.first;
 }
 
-/// Niveau déduit de la réponse serveur si les UE ne sont pas encore chargées.
+/// Niveau dÃ©duit de la rÃ©ponse serveur si les UE ne sont pas encore chargÃ©es.
 int? _niveauDepuisReponse(AppState app, Map<String, dynamic>? donnees) {
   final semestre = donnees?['semestre'];
   final niveaux = semestre is Map ? semestre['niveaux'] : null;
@@ -96,7 +96,7 @@ int? _niveauDepuisReponse(AppState app, Map<String, dynamic>? donnees) {
   return null;
 }
 
-/// Niveaux du semestre affiché, avec le nom court attendu dans les titres.
+/// Niveaux du semestre affichÃ©, avec le nom court attendu dans les titres.
 String _libelleNiveaux(
   AppState app,
   Map<String, dynamic>? donnees, [
@@ -143,7 +143,7 @@ String _libelleNiveaux(
   return noms.join(', ');
 }
 
-/// Semestre affiché : réponse du serveur (parité incluse) ou référentiel local.
+/// Semestre affichÃ© : rÃ©ponse du serveur (paritÃ© incluse) ou rÃ©fÃ©rentiel local.
 Map<String, dynamic>? _semestreAffiche(
   AppState app,
   Map<String, dynamic>? donnees,
@@ -226,7 +226,7 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
-  /// Sélectionne un semestre et aligne le niveau sur un de ses niveaux.
+  /// SÃ©lectionne un semestre et aligne le niveau sur un de ses niveaux.
   Future<void> _selectionnerSemestre(
     int id, {
     bool conserverNiveau = false,
@@ -244,7 +244,7 @@ class _DashboardPageState extends State<DashboardPage> {
     await app.selectionnerSemestre(id);
   }
 
-  /// Réaligne le niveau lorsqu'un semestre change hors de cette page.
+  /// RÃ©aligne le niveau lorsqu'un semestre change hors de cette page.
   Future<void> _ajusterNiveauAuSemestre(int? semestreId) async {
     if (!mounted || semestreId == null) return;
     final app = context.read<AppState>();
@@ -259,10 +259,10 @@ class _DashboardPageState extends State<DashboardPage> {
     await _charger();
   }
 
-  /// Applique le filtre niveau et aligne le semestre sur la période courante.
+  /// Applique le filtre niveau et aligne le semestre sur la pÃ©riode courante.
   ///
-  /// Un niveau précis ouvre son semestre courant ; « Tous les niveaux » ouvre
-  /// les semestres impairs ou pairs de l'année universitaire courante.
+  /// Un niveau prÃ©cis ouvre son semestre courant ; Â« Tous les niveaux Â» ouvre
+  /// les semestres impairs ou pairs de l'annÃ©e universitaire courante.
   Future<void> _appliquerNiveau(int? niveauId) async {
     if (!mounted) return;
     setState(() => _niveauId = niveauId);
@@ -335,7 +335,7 @@ class _DashboardPageState extends State<DashboardPage> {
               DropdownMenuItem<String>(
                 value: periode,
                 child: Text(
-                  '${libellePeriodeFiltre(periode)} · ${app.anneeCourante}',
+                  '${libellePeriodeFiltre(periode)} Â· ${app.anneeCourante}',
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 13),
                 ),
@@ -344,7 +344,7 @@ class _DashboardPageState extends State<DashboardPage> {
             DropdownMenuItem<String>(
               value: 'id:${semestre['id']}',
               child: Text(
-                '${semestre['nom']} · ${semestre['annee']}',
+                '${semestre['nom']} Â· ${semestre['annee']}',
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 13),
               ),
@@ -371,14 +371,33 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
+  Future<void> _exporterRapport() async {
+    final app = context.read<AppState>();
+    await telechargerDepuisApi(
+      context,
+      app,
+      '/export/rapport-activites',
+      'rapport_activites_.pdf',
+      'application/pdf',
+      parametres: {
+        'semestre_id': app.semestreId,
+        if (_niveauId != null) 'niveau_id': _niveauId,
+        if (_parite != null) ...{
+          'parite': _parite,
+          'annee': app.anneeCourante,
+        },
+      },
+    );
+  }
+
   Future<void> _generer() async {
     final app = context.read<AppState>();
     final ok = await confirmer(
       context,
-      titre: 'Générer l’emploi du temps',
+      titre: 'GÃ©nÃ©rer lâ€™emploi du temps',
       message:
-          'Le générateur va recalculer les séances du semestre sélectionné. Les séances verrouillées sont conservées. Continuer ?',
-      action: 'Générer',
+          'Le gÃ©nÃ©rateur va recalculer les sÃ©ances du semestre sÃ©lectionnÃ©. Les sÃ©ances verrouillÃ©es sont conservÃ©es. Continuer ?',
+      action: 'GÃ©nÃ©rer',
       danger: false,
     );
     if (!ok || !mounted) return;
@@ -393,7 +412,7 @@ class _DashboardPageState extends State<DashboardPage> {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Génération terminée', style: TextStyle(fontWeight: FontWeight.w700)),
+          title: const Text('GÃ©nÃ©ration terminÃ©e', style: TextStyle(fontWeight: FontWeight.w700)),
           content: SizedBox(
             width: 520,
             child: Column(
@@ -403,7 +422,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 Text('${resultat['message']}', style: const TextStyle(fontSize: 13)),
                 if ((resultat['non_placees'] as List).isNotEmpty) ...[
                   const SizedBox(height: 14),
-                  const Text('Points à vérifier :', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                  const Text('Points Ã  vÃ©rifier :', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
                   const SizedBox(height: 8),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 220),
@@ -420,7 +439,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      '${point['ecue']} · ${point['groupes']} (${point['type']}) — ${point['raison']}',
+                                      '${point['ecue']} Â· ${point['groupes']} (${point['type']}) â€” ${point['raison']}',
                                       style: const TextStyle(fontSize: 12),
                                     ),
                                   ),
@@ -470,15 +489,20 @@ class _DashboardPageState extends State<DashboardPage> {
             EntetePage(
               titre: 'Tableau de bord',
               sousTitre: semestre == null
-                  ? 'Vue d’ensemble de l’activité académique.'
-                  : '${semestre['nom']} · ${semestre['annee']} — '
+                  ? 'Vue dâ€™ensemble de lâ€™activitÃ© acadÃ©mique.'
+                  : '${semestre['nom']} Â· ${semestre['annee']} â€” '
                       '${app.libelleSemaine(app.semaine)}'
-                      '${libelleNiveaux.isEmpty ? '' : ' · $libelleNiveaux'}',
+                      '${libelleNiveaux.isEmpty ? '' : ' Â· $libelleNiveaux'}',
               actions: [
                 OutlinedButton.icon(
                   onPressed: _charger,
                   icon: const Icon(Icons.refresh, size: 18),
                   label: const Text('Actualiser'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _exporterRapport,
+                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                  label: const Text('Rapport d\'activitÃ©s (PDF)'),
                 ),
                 if (app.peutModifier)
                   ElevatedButton.icon(
@@ -490,7 +514,7 @@ class _DashboardPageState extends State<DashboardPage> {
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
                         : const Icon(Icons.auto_awesome, size: 18),
-                    label: Text(_generation ? 'Génération…' : 'Générer l’emploi du temps'),
+                    label: Text(_generation ? 'GÃ©nÃ©rationâ€¦' : 'GÃ©nÃ©rer lâ€™emploi du temps'),
                   ),
               ],
             ),
@@ -521,9 +545,9 @@ class _DashboardPageState extends State<DashboardPage> {
                     ),
                   Text(
                     _niveauId == null
-                        ? 'Toutes les séances des semestres ${libellePeriodeFiltre(_parite ?? periodeDeSemestre(null)).toLowerCase()} '
+                        ? 'Toutes les sÃ©ances des semestres ${libellePeriodeFiltre(_parite ?? periodeDeSemestre(null)).toLowerCase()} '
                             '${app.anneeCourante}'
-                        : 'Niveau du semestre sélectionné',
+                        : 'Niveau du semestre sÃ©lectionnÃ©',
                     style: const TextStyle(
                       fontSize: 11.5,
                       color: AppCouleurs.texteDoux,
@@ -543,7 +567,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 child: EtatVide(
                   message: _erreur!,
                   icone: Icons.cloud_off_outlined,
-                  action: ElevatedButton(onPressed: _charger, child: const Text('Réessayer')),
+                  action: ElevatedButton(onPressed: _charger, child: const Text('RÃ©essayer')),
                 ),
               )
             else if (_donnees != null)
@@ -565,7 +589,7 @@ class _DashboardPageState extends State<DashboardPage> {
     final resumeHeures = ((resumeSemaine['heures'] as num?) ?? 0).toDouble();
     final libelleSemestre = semestreDonnees.isEmpty
         ? 'Semestre inconnu'
-        : '${semestreDonnees['nom']} · ${semestreDonnees['annee']}';
+        : '${semestreDonnees['nom']} Â· ${semestreDonnees['annee']}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -578,30 +602,30 @@ class _DashboardPageState extends State<DashboardPage> {
             final taille = (largeur - espace * (colonnes - 1)) / colonnes;
             final cartes = [
               CarteIndicateur(
-                libelle: 'Séances planifiées',
+                libelle: 'SÃ©ances planifiÃ©es',
                 valeur: '${indicateurs['seances']}',
                 detail: 'Toutes semaines confondues',
                 icone: Icons.event_note_outlined,
                 couleur: AppCouleurs.bleu,
               ),
               CarteIndicateur(
-                libelle: 'Heures planifiées',
+                libelle: 'Heures planifiÃ©es',
                 valeur: formaterHeures((indicateurs['heures_planifiees'] as num?) ?? 0),
                 detail: 'Toutes semaines confondues',
                 icone: Icons.schedule_outlined,
                 couleur: AppCouleurs.teal,
               ),
               CarteIndicateur(
-                libelle: 'Heures effectuées',
+                libelle: 'Heures effectuÃ©es',
                 valeur: formaterHeures((indicateurs['heures_effectuees'] as num?) ?? 0),
-                detail: '${indicateurs['taux_realisation']} % de réalisation',
+                detail: '${indicateurs['taux_realisation']} % de rÃ©alisation',
                 icone: Icons.task_alt_outlined,
                 couleur: AppCouleurs.vert,
               ),
               CarteIndicateur(
                 libelle: 'Enseignants actifs',
                 valeur: '${indicateurs['enseignants']}',
-                detail: '${indicateurs['groupes']} groupes · ${indicateurs['salles']} salles',
+                detail: '${indicateurs['groupes']} groupes Â· ${indicateurs['salles']} salles',
                 icone: Icons.groups_2_outlined,
                 couleur: AppCouleurs.violet,
               ),
@@ -620,14 +644,14 @@ class _DashboardPageState extends State<DashboardPage> {
           builder: (context, contraintes) {
             final graphe = CarteSection(
               titre: 'Charge de la semaine $semaineCourante'
-                  '${libelleNiveaux.isEmpty ? '' : ' · $libelleNiveaux'}',
-              sousTitre: 'Heures de cours programmées par jour — $libelleSemestre · '
+                  '${libelleNiveaux.isEmpty ? '' : ' Â· $libelleNiveaux'}',
+              sousTitre: 'Heures de cours programmÃ©es par jour â€” $libelleSemestre Â· '
                   '${app.libelleSemaine(semaineCourante)}.',
               child: _grapheCharge(charge),
             );
             final alertesCarte = CarteSection(
               titre: 'Alertes',
-              sousTitre: 'Points de vigilance détectés automatiquement.',
+              sousTitre: 'Points de vigilance dÃ©tectÃ©s automatiquement.',
               child: alertes.isEmpty
                   ? const Padding(
                       padding: EdgeInsets.symmetric(vertical: 24),
@@ -688,10 +712,10 @@ class _DashboardPageState extends State<DashboardPage> {
         ),
         const SizedBox(height: 18),
         CarteSection(
-          titre: 'Séances de la semaine $semaineCourante'
-              '${libelleNiveaux.isEmpty ? '' : ' · $libelleNiveaux'}',
-          sousTitre: '$libelleSemestre · ${app.libelleSemaine(semaineCourante)} — '
-              'toutes les séances non annulées.',
+          titre: 'SÃ©ances de la semaine $semaineCourante'
+              '${libelleNiveaux.isEmpty ? '' : ' Â· $libelleNiveaux'}',
+          sousTitre: '$libelleSemestre Â· ${app.libelleSemaine(semaineCourante)} â€” '
+              'toutes les sÃ©ances non annulÃ©es.',
           action: TextButton.icon(
             onPressed: () => _charger(),
             icon: const Icon(Icons.refresh, size: 16),
@@ -699,7 +723,7 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
           child: seances.isEmpty
               ? const EtatVide(
-                  message: 'Aucune séance programmée pour cette semaine.',
+                  message: 'Aucune sÃ©ance programmÃ©e pour cette semaine.',
                   icone: Icons.event_busy_outlined,
                 )
               : Column(
@@ -720,7 +744,7 @@ class _DashboardPageState extends State<DashboardPage> {
                         columns: const [
                           DataColumn(label: Text('NIVEAU')),
                           DataColumn(label: Text('SEMESTRE')),
-                          DataColumn(label: Text('ANNÉE')),
+                          DataColumn(label: Text('ANNÃ‰E')),
                           DataColumn(label: Text('SEMAINE')),
                           DataColumn(label: Text('JOUR')),
                           DataColumn(label: Text('HORAIRE')),
@@ -739,7 +763,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                   SizedBox(
                                     width: 140,
                                     child: Text(
-                                      '${seance['niveau'] ?? '—'}',
+                                      '${seance['niveau'] ?? 'â€”'}',
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
@@ -756,19 +780,19 @@ class _DashboardPageState extends State<DashboardPage> {
                                 DataCell(Text('${seance['annee'] ?? ''}')),
                                 DataCell(Text('S${seance['semaine'] ?? semaineCourante}')),
                                 DataCell(Text(_jour(seance['jour'] as int?))),
-                                DataCell(Text('${seance['debut']} – ${seance['fin']}')),
+                                DataCell(Text('${seance['debut']} â€“ ${seance['fin']}')),
                                 DataCell(
                                   SizedBox(
                                     width: 190,
                                     child: Text(
-                                      '${seance['ecue']} · ${seance['ecue_nom']}',
+                                      '${seance['ecue']} Â· ${seance['ecue_nom']}',
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
                                 ),
                                 DataCell(Pastille('${seance['type']}', couleur: _couleurType('${seance['type']}'))),
                                 DataCell(Text('${seance['groupes']}')),
-                                DataCell(Text('${seance['salle'] ?? '—'}')),
+                                DataCell(Text('${seance['salle'] ?? 'â€”'}')),
                                 DataCell(
                                   SizedBox(
                                     width: 150,
@@ -793,9 +817,9 @@ class _DashboardPageState extends State<DashboardPage> {
                     const SizedBox(height: 10),
                     Text(
                       'Total semaine $semaineCourante : '
-                      '${resumeSemaine['seances'] ?? seances.length} séance(s), '
-                      '${formaterHeures(resumeHeures)} programmées — séances annulées exclues. '
-                      'Faites défiler horizontalement pour voir toutes les colonnes.',
+                      '${resumeSemaine['seances'] ?? seances.length} sÃ©ance(s), '
+                      '${formaterHeures(resumeHeures)} programmÃ©es â€” sÃ©ances annulÃ©es exclues. '
+                      'Faites dÃ©filer horizontalement pour voir toutes les colonnes.',
                       style: const TextStyle(
                         fontSize: 11.5,
                         color: AppCouleurs.texteDoux,
@@ -825,7 +849,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   Text(
-                    valeurs[i] == 0 ? '—' : formaterHeures(valeurs[i]),
+                    valeurs[i] == 0 ? 'â€”' : formaterHeures(valeurs[i]),
                     style: const TextStyle(fontSize: 10.5, color: AppCouleurs.texteDoux, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 6),
@@ -860,7 +884,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
   String _jour(int? jour) {
     const jours = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
-    if (jour == null || jour < 0 || jour >= jours.length) return '—';
+    if (jour == null || jour < 0 || jour >= jours.length) return 'â€”';
     return jours[jour];
   }
 
