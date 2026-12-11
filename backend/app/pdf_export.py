@@ -432,26 +432,40 @@ def generer_pdf_heures(
         Spacer(1, 6),
     ]
 
+    style_cell = ParagraphStyle(
+        "cell_heures",
+        parent=_styles()["cellule"],
+        fontSize=7,
+        leading=8.5,
+    )
     style_ecue = ParagraphStyle(
         "ecue_heures",
         parent=_styles()["cellule"],
         fontSize=6.5,
         leading=7.8,
     )
+    style_header = ParagraphStyle(
+        "hdr_heures",
+        parent=_styles()["cellule"],
+        fontSize=7.5,
+        leading=9,
+        textColor=colors.white,
+        fontName="Helvetica-Bold",
+    )
     donnees = [
         [
-            "Prénom",
-            "Nom",
-            "Matricule",
-            "Grade",
-            "Département",
-            "Heures dues",
-            "Heures suppl.",
-            "Planifiées",
-            "Effectuées",
-            "Reste",
-            "Taux",
-            "ECUE (cours effectués)",
+            Paragraph("Prénom", style_header),
+            Paragraph("Nom", style_header),
+            Paragraph("Matricule", style_header),
+            Paragraph("Grade", style_header),
+            Paragraph("Département", style_header),
+            Paragraph("Heures dues", style_header),
+            Paragraph("Heures suppl.", style_header),
+            Paragraph("Planifiées", style_header),
+            Paragraph("Effectuées", style_header),
+            Paragraph("Reste", style_header),
+            Paragraph("Taux", style_header),
+            Paragraph("ECUE (cours effectués)", style_header),
         ]
     ]
     total_planifiees = 0.0
@@ -479,11 +493,11 @@ def generer_pdf_heures(
             ecues_effectues.append(nom_ecue)
         donnees.append(
             [
-                str(ligne.get("prenom") or ""),
-                str(ligne.get("nom_famille") or ligne.get("nom") or ""),
-                str(ligne.get("matricule") or ""),
-                str(ligne.get("grade") or ""),
-                str(ligne.get("departement") or ""),
+                Paragraph(escape(str(ligne.get("prenom") or "")), style_cell),
+                Paragraph(escape(str(ligne.get("nom_famille") or ligne.get("nom") or "")), style_cell),
+                Paragraph(escape(str(ligne.get("matricule") or "")), style_cell),
+                Paragraph(escape(str(ligne.get("grade") or "")), style_cell),
+                Paragraph(escape(str(ligne.get("departement") or "")), style_cell),
                 f"{heures_dues:g} h",
                 f"{supplementaires:g} h",
                 f"{planifiees:g} h",
@@ -513,22 +527,12 @@ def generer_pdf_heures(
             ]
         )
 
+    largeur_dispo = landscape(A4)[0] - 2.4 * cm
+    poids = [1.5, 1.8, 1.2, 2.0, 1.8, 1.0, 1.1, 1.0, 1.0, 0.9, 0.8, 5.4]
+    colWidths = [largeur_dispo * (p / sum(poids)) for p in poids]
     tableau = Table(
         donnees,
-        colWidths=[
-            1.6 * cm,
-            1.8 * cm,
-            1.2 * cm,
-            1.8 * cm,
-            1.7 * cm,
-            1.0 * cm,
-            1.0 * cm,
-            1.1 * cm,
-            1.1 * cm,
-            0.9 * cm,
-            0.9 * cm,
-            6.5 * cm,
-        ],
+        colWidths=colWidths,
         repeatRows=1,
     )
     tableau.setStyle(
