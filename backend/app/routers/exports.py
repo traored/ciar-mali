@@ -233,6 +233,7 @@ def export_heures_csv(
             "Prénom",
             "Nom",
             "Matricule",
+            "Grade",
             "Département",
             "Heures dues",
             "Heures supplémentaires",
@@ -240,7 +241,7 @@ def export_heures_csv(
             "Heures effectuées",
             "Reste à faire",
             "Taux (%)",
-            "ECUE",
+            "ECUE (cours effectués)",
         ]
     )
     for ligne in donnees["lignes"]:
@@ -259,6 +260,7 @@ def export_heures_csv(
                 ligne.get("prenom") or "",
                 ligne.get("nom_famille") or ligne["nom"],
                 ligne.get("matricule") or "",
+                ligne.get("grade") or "",
                 ligne["departement"],
                 ligne["heures_dues"],
                 str(ligne["heures_supplementaires"]).replace(".", ","),
@@ -274,6 +276,7 @@ def export_heures_csv(
         writer.writerow(
             [
                 "Total",
+                "",
                 "",
                 "",
                 "",

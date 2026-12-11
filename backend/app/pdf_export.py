@@ -426,7 +426,7 @@ def generer_pdf_heures(
     elements = [
         Paragraph("Suivi des heures enseignants", _styles()["titre"]),
         Paragraph(
-            f"{escape(libelle)} â€” gÃ©nÃ©rÃ© le {datetime.now().strftime('%d/%m/%Y')}",
+            f"{escape(libelle)} — généré le {datetime.now().strftime('%d/%m/%Y')}",
             _styles()["sous_titre"],
         ),
         Spacer(1, 6),
@@ -440,17 +440,18 @@ def generer_pdf_heures(
     )
     donnees = [
         [
-            "PrÃ©nom",
+            "Prénom",
             "Nom",
             "Matricule",
-            "DÃ©partement",
+            "Grade",
+            "Département",
             "Heures dues",
             "Heures suppl.",
-            "PlanifiÃ©es",
-            "EffectuÃ©es",
+            "Planifiées",
+            "Effectuées",
             "Reste",
             "Taux",
-            "ECUE (cours effectuÃ©s)",
+            "ECUE (cours effectués)",
         ]
     ]
     total_planifiees = 0.0
@@ -478,17 +479,18 @@ def generer_pdf_heures(
             ecues_effectues.append(nom_ecue)
         donnees.append(
             [
-                str(ligne.get("prenom") or "â€”"),
+                str(ligne.get("prenom") or ""),
                 str(ligne.get("nom_famille") or ligne.get("nom") or ""),
-                str(ligne.get("matricule") or "â€”"),
-                str(ligne.get("departement") or "â€”"),
+                str(ligne.get("matricule") or ""),
+                str(ligne.get("grade") or ""),
+                str(ligne.get("departement") or ""),
                 f"{heures_dues:g} h",
                 f"{supplementaires:g} h",
                 f"{planifiees:g} h",
                 f"{effectuees:g} h",
                 f"{max(0.0, planifiees - effectuees):g} h",
                 f"{(effectuees / planifiees * 100) if planifiees else 0:.0f} %",
-                Paragraph(escape(", ".join(ecues_effectues)) or "â€”", style_ecue),
+                Paragraph(escape(", ".join(ecues_effectues)) or "—", style_ecue),
             ]
         )
 
@@ -497,6 +499,7 @@ def generer_pdf_heures(
         donnees.append(
             [
                 "Total",
+                "",
                 "",
                 "",
                 "",
@@ -513,17 +516,18 @@ def generer_pdf_heures(
     tableau = Table(
         donnees,
         colWidths=[
+            1.6 * cm,
             1.8 * cm,
-            2.0 * cm,
-            1.3 * cm,
-            2.0 * cm,
-            1.1 * cm,
             1.2 * cm,
-            1.2 * cm,
-            1.2 * cm,
+            1.8 * cm,
+            1.7 * cm,
             1.0 * cm,
+            1.0 * cm,
+            1.1 * cm,
+            1.1 * cm,
             0.9 * cm,
-            7.8 * cm,
+            0.9 * cm,
+            6.5 * cm,
         ],
         repeatRows=1,
     )
@@ -556,14 +560,14 @@ def generer_pdf_heures(
     elements.append(Spacer(1, 8))
     if lignes:
         note = (
-            "Les heures planifiÃ©es correspondent aux volumes dÃ©clarÃ©s des "
-            "affectations ; les heures effectuÃ©es aux sÃ©ances marquÃ©es "
-            "Â« effectuÃ©e Â». Pour un vacataire, toutes les heures effectuÃ©es "
-            "sont des heures supplÃ©mentaires ; pour un permanent, seul le "
-            "dÃ©passement de ses heures dues est comptÃ©."
+            "Les heures planifiées correspondent aux volumes déclarés des "
+            "affectations ; les heures effectuées aux séances marquées "
+            "« effectuée ». Pour un vacataire, toutes les heures effectuées "
+            "sont des heures supplémentaires ; pour un permanent, seul le "
+            "dépassement de ses heures dues est compté."
         )
     else:
-        note = "Aucune heure enregistrÃ©e pour cette pÃ©riode."
+        note = "Aucune heure enregistrée pour cette période."
     elements.append(
         Paragraph(
             note,

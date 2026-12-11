@@ -8,10 +8,10 @@ import '../theme.dart';
 import '../widgets/ui.dart';
 import 'notes/commun.dart';
 
-/// Identifiants des niveaux rattachÃ©s Ã  [semestreId].
+/// Identifiants des niveaux rattachés à [semestreId].
 ///
-/// Les UE portent la relation la plus fiable. Le nom du semestre (Â« Master 1 -
-/// Semestre 1 Â», Â« IngÃ©nieur 5 - Semestre 2 Â») sert de repli pour les niveaux
+/// Les UE portent la relation la plus fiable. Le nom du semestre (« Master 1 -
+/// Semestre 1 », « Ingénieur 5 - Semestre 2 ») sert de repli pour les niveaux
 /// sans UE, comme dans la recherche du semestre courant d'un niveau.
 List<int> _idsNiveauxDuSemestre(AppState app, int semestreId) {
   final ids = <int>{};
@@ -54,11 +54,11 @@ List<int> _idsNiveauxDuSemestre(AppState app, int semestreId) {
   return ids.toList();
 }
 
-/// Niveau Ã  afficher quand on ouvre [semestreId].
+/// Niveau à afficher quand on ouvre [semestreId].
 ///
-/// Le niveau dÃ©jÃ  choisi est conservÃ© lorsqu'il appartient au semestre ; sinon
-/// on prend le premier niveau du rÃ©fÃ©rentiel (tri filiÃ¨re/ordre), ce qui donne
-/// une sÃ©lection stable et cohÃ©rente avec le sÃ©lecteur de niveau.
+/// Le niveau déjà choisi est conservé lorsqu'il appartient au semestre ; sinon
+/// on prend le premier niveau du référentiel (tri filière/ordre), ce qui donne
+/// une sélection stable et cohérente avec le sélecteur de niveau.
 int? _niveauParDefautDuSemestre(
   AppState app,
   int? semestreId, {
@@ -78,7 +78,7 @@ int? _niveauParDefautDuSemestre(
   return restants.isEmpty ? null : restants.first;
 }
 
-/// Niveau dÃ©duit de la rÃ©ponse serveur si les UE ne sont pas encore chargÃ©es.
+/// Niveau déduit de la réponse serveur si les UE ne sont pas encore chargées.
 int? _niveauDepuisReponse(AppState app, Map<String, dynamic>? donnees) {
   final semestre = donnees?['semestre'];
   final niveaux = semestre is Map ? semestre['niveaux'] : null;
@@ -96,7 +96,7 @@ int? _niveauDepuisReponse(AppState app, Map<String, dynamic>? donnees) {
   return null;
 }
 
-/// Niveaux du semestre affichÃ©, avec le nom court attendu dans les titres.
+/// Niveaux du semestre affiché, avec le nom court attendu dans les titres.
 String _libelleNiveaux(
   AppState app,
   Map<String, dynamic>? donnees, [
@@ -143,7 +143,7 @@ String _libelleNiveaux(
   return noms.join(', ');
 }
 
-/// Semestre affichÃ© : rÃ©ponse du serveur (paritÃ© incluse) ou rÃ©fÃ©rentiel local.
+/// Semestre affiché : réponse du serveur (parité incluse) ou référentiel local.
 Map<String, dynamic>? _semestreAffiche(
   AppState app,
   Map<String, dynamic>? donnees,
@@ -226,7 +226,7 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
-  /// SÃ©lectionne un semestre et aligne le niveau sur un de ses niveaux.
+  /// Sélectionne un semestre et aligne le niveau sur un de ses niveaux.
   Future<void> _selectionnerSemestre(
     int id, {
     bool conserverNiveau = false,
@@ -244,7 +244,7 @@ class _DashboardPageState extends State<DashboardPage> {
     await app.selectionnerSemestre(id);
   }
 
-  /// RÃ©aligne le niveau lorsqu'un semestre change hors de cette page.
+  /// Réaligne le niveau lorsqu'un semestre change hors de cette page.
   Future<void> _ajusterNiveauAuSemestre(int? semestreId) async {
     if (!mounted || semestreId == null) return;
     final app = context.read<AppState>();
@@ -259,10 +259,10 @@ class _DashboardPageState extends State<DashboardPage> {
     await _charger();
   }
 
-  /// Applique le filtre niveau et aligne le semestre sur la pÃ©riode courante.
+  /// Applique le filtre niveau et aligne le semestre sur la période courante.
   ///
-  /// Un niveau prÃ©cis ouvre son semestre courant ; Â« Tous les niveaux Â» ouvre
-  /// les semestres impairs ou pairs de l'annÃ©e universitaire courante.
+  /// Un niveau précis ouvre son semestre courant ; « Tous les niveaux » ouvre
+  /// les semestres impairs ou pairs de l'année universitaire courante.
   Future<void> _appliquerNiveau(int? niveauId) async {
     if (!mounted) return;
     setState(() => _niveauId = niveauId);
@@ -377,7 +377,7 @@ class _DashboardPageState extends State<DashboardPage> {
       context,
       app,
       '/export/rapport-activites',
-      'rapport_activites_.pdf',
+      'rapport_activites_${app.anneeCourante}.pdf',
       'application/pdf',
       parametres: {
         'semestre_id': app.semestreId,
@@ -394,10 +394,10 @@ class _DashboardPageState extends State<DashboardPage> {
     final app = context.read<AppState>();
     final ok = await confirmer(
       context,
-      titre: 'GÃ©nÃ©rer lâ€™emploi du temps',
+      titre: "Générer l'emploi du temps",
       message:
-          'Le gÃ©nÃ©rateur va recalculer les sÃ©ances du semestre sÃ©lectionnÃ©. Les sÃ©ances verrouillÃ©es sont conservÃ©es. Continuer ?',
-      action: 'GÃ©nÃ©rer',
+      'Le générateur va recalculer les séances du semestre sélectionné. Les séances verrouillées sont conservées. Continuer ?',
+      action: 'Générer',
       danger: false,
     );
     if (!ok || !mounted) return;
@@ -412,7 +412,7 @@ class _DashboardPageState extends State<DashboardPage> {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('GÃ©nÃ©ration terminÃ©e', style: TextStyle(fontWeight: FontWeight.w700)),
+          title: const Text('Génération terminée', style: TextStyle(fontWeight: FontWeight.w700)),
           content: SizedBox(
             width: 520,
             child: Column(
@@ -422,7 +422,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 Text('${resultat['message']}', style: const TextStyle(fontSize: 13)),
                 if ((resultat['non_placees'] as List).isNotEmpty) ...[
                   const SizedBox(height: 14),
-                  const Text('Points Ã  vÃ©rifier :', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                                  const Text('Points à vérifier :', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
                   const SizedBox(height: 8),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 220),
@@ -439,7 +439,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      '${point['ecue']} Â· ${point['groupes']} (${point['type']}) â€” ${point['raison']}',
+                                          '${point['ecue']} — ${point['groupes']} (${point['type']}) — ${point['raison']}',
                                       style: const TextStyle(fontSize: 12),
                                     ),
                                   ),
@@ -489,7 +489,7 @@ class _DashboardPageState extends State<DashboardPage> {
             EntetePage(
               titre: 'Tableau de bord',
               sousTitre: semestre == null
-                  ? 'Vue dâ€™ensemble de lâ€™activitÃ© acadÃ©mique.'
+                  ? "Vue d'ensemble de l'activité académique."
                   : '${semestre['nom']} Â· ${semestre['annee']} â€” '
                       '${app.libelleSemaine(app.semaine)}'
                       '${libelleNiveaux.isEmpty ? '' : ' Â· $libelleNiveaux'}',
@@ -502,7 +502,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 OutlinedButton.icon(
                   onPressed: _exporterRapport,
                   icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                  label: const Text('Rapport d\'activitÃ©s (PDF)'),
+                  label: const Text("Rapport d'activités (PDF)"),
                 ),
                 if (app.peutModifier)
                   ElevatedButton.icon(
@@ -514,7 +514,7 @@ class _DashboardPageState extends State<DashboardPage> {
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
                         : const Icon(Icons.auto_awesome, size: 18),
-                    label: Text(_generation ? 'GÃ©nÃ©rationâ€¦' : 'GÃ©nÃ©rer lâ€™emploi du temps'),
+                    label: Text(_generation ? 'Génération...' : "Générer l'emploi du temps"),
                   ),
               ],
             ),
