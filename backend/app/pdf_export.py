@@ -1,4 +1,4 @@
-"""Exports PDF des emplois du temps et des heures enseignants."""
+﻿"""Exports PDF des emplois du temps et des heures enseignants."""
 from datetime import datetime, timedelta
 from io import BytesIO
 from xml.sax.saxutils import escape
@@ -31,8 +31,8 @@ GRIS_BORD = colors.HexColor("#cbd5e1")
 TYPES_COULEURS = {"CM": BLEU_CLAIR, "TD": VERT_CLAIR, "TP": ORANGE_CLAIR}
 JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"]
 MOIS_FR = [
-    "janvier", "février", "mars", "avril", "mai", "juin",
-    "juillet", "août", "septembre", "octobre", "novembre", "décembre",
+    "janvier", "fÃ©vrier", "mars", "avril", "mai", "juin",
+    "juillet", "aoÃ»t", "septembre", "octobre", "novembre", "dÃ©cembre",
 ]
 
 
@@ -94,13 +94,13 @@ def _pied_de_page(canvas, doc):
     canvas.saveState()
     canvas.setFont("Helvetica", 7)
     canvas.setFillColor(colors.HexColor("#64748b"))
-    canvas.drawString(1.2 * cm, 0.7 * cm, "CIAR-Mali · Gestion des emplois du temps universitaires")
+    canvas.drawString(1.2 * cm, 0.7 * cm, "CIAR-Mali Â· Gestion des emplois du temps universitaires")
     canvas.drawRightString(landscape(A4)[0] - 1.2 * cm, 0.7 * cm, f"Page {doc.page}")
     canvas.restoreState()
 
 
 def _periode_semaine(semestre: Semestre, semaine: int) -> str:
-    """Période du lundi au samedi correspondant à une semaine du semestre."""
+    """PÃ©riode du lundi au samedi correspondant Ã  une semaine du semestre."""
     debut = semestre.date_debut + timedelta(days=(semaine - 1) * 7)
     fin = debut + timedelta(days=5)
     if debut.year == fin.year and debut.month == fin.month:
@@ -117,14 +117,14 @@ def _periode_semaine(semestre: Semestre, semaine: int) -> str:
 
 
 def _departement_groupe(groupe: Groupe | None):
-    """Département de rattachement d'un groupe (via sa filière)."""
+    """DÃ©partement de rattachement d'un groupe (via sa filiÃ¨re)."""
     if groupe and groupe.niveau and groupe.niveau.filiere:
         return groupe.niveau.filiere.departement
     return None
 
 
 def _departement_depuis_seances(seances: list[Seance]):
-    """Département majoritaire des séances (utilisé pour l'export par salle)."""
+    """DÃ©partement majoritaire des sÃ©ances (utilisÃ© pour l'export par salle)."""
     departements: dict[int, object] = {}
     compteurs: dict[int, int] = {}
     for seance in seances:
@@ -142,17 +142,17 @@ def _departement_depuis_seances(seances: list[Seance]):
 
 
 def _bloc_signature(departement, styles):
-    """Bloc de signature du responsable du département concerné."""
+    """Bloc de signature du responsable du dÃ©partement concernÃ©."""
     chef = (departement.chef or "").strip()
     nom_departement = (departement.nom or "").strip()
     lignes = [
-        [Paragraph("Le Responsable du département", styles["signature_titre"])],
+        [Paragraph("Le Responsable du dÃ©partement", styles["signature_titre"])],
         [""],
         [Paragraph(escape(chef) if chef else "&nbsp;", styles["signature_nom"])],
     ]
     if nom_departement:
         lignes.append(
-            [Paragraph(f"Responsable du département : {escape(nom_departement)}", styles["signature_dept"])]
+            [Paragraph(f"Responsable du dÃ©partement : {escape(nom_departement)}", styles["signature_dept"])]
         )
     bloc = Table(
         lignes,
@@ -179,11 +179,11 @@ def _bloc_signature(departement, styles):
 def _texte_seance(seance: Seance, avec_groupes: bool = True) -> str:
     code = escape(seance.ecue.code if seance.ecue else "?")
     nom_ecue = escape(seance.ecue.nom) if seance.ecue and seance.ecue.nom else ""
-    lignes = [f"<b>{code}" + (f" — {nom_ecue}" if nom_ecue else "") + "</b>"]
+    lignes = [f"<b>{code}" + (f" â€” {nom_ecue}" if nom_ecue else "") + "</b>"]
     infos = [seance.type_seance]
     if seance.salle:
         infos.append(escape(seance.salle.nom))
-    lignes.append(" · ".join(infos))
+    lignes.append(" Â· ".join(infos))
     if seance.enseignant:
         lignes.append(escape(seance.enseignant.nom_affichage))
     if avec_groupes and seance.groupes:
@@ -228,7 +228,7 @@ def _page_emploi(
                 couleur = TYPES_COULEURS.get(trouvees[0].type_seance, GRIS)
                 styles_cellules.append(("BACKGROUND", (jour_index + 1, ligne_index), (jour_index + 1, ligne_index), couleur))
             else:
-                ligne.append(Paragraph("—", styles["vide"]))
+                ligne.append(Paragraph("â€”", styles["vide"]))
         donnees.append(ligne)
 
     largeur = (landscape(A4)[0] - 2.4 * cm) / 7
@@ -252,15 +252,15 @@ def _page_emploi(
     elements = [
         Paragraph(titre, styles["titre"]),
         Paragraph(
-            f"{escape(semestre.nom)} · {escape(semestre.annee)} · Semaine {semaine} — "
+            f"{escape(semestre.nom)} Â· {escape(semestre.annee)} Â· Semaine {semaine} â€” "
             f"{_periode_semaine(semestre, semaine)}",
             styles["sous_titre"],
         ),
         tableau,
         Spacer(1, 6),
         Paragraph(
-            "<b>Légende :</b> CM (bleu) · TD (vert) · TP (orange) — Document généré le "
-            + datetime.now().strftime("%d/%m/%Y à %H:%M"),
+            "<b>LÃ©gende :</b> CM (bleu) Â· TD (vert) Â· TP (orange) â€” Document gÃ©nÃ©rÃ© le "
+            + datetime.now().strftime("%d/%m/%Y Ã  %H:%M"),
             ParagraphStyle("legende", fontSize=7, textColor=colors.HexColor("#64748b")),
         ),
     ]
@@ -291,10 +291,10 @@ def _cibles(db: Session, cible: str, cible_id: int | None):
             .all()
         )
         if not groupes:
-            raise ValueError("Aucun groupe à exporter")
+            raise ValueError("Aucun groupe Ã  exporter")
         return [
             (
-                f"Emploi du temps — {g.nom} ({g.filiere_code} / {g.niveau_nom})",
+                f"Emploi du temps â€” {g.nom} ({g.filiere_code} / {g.niveau_nom})",
                 Seance.groupes.any(Groupe.id == g.id),
                 True,
                 _departement_groupe(g),
@@ -307,7 +307,7 @@ def _cibles(db: Session, cible: str, cible_id: int | None):
         groupe = db.get(Groupe, cible_id)
         if not groupe:
             raise ValueError("Groupe introuvable")
-        titre = f"Emploi du temps — {groupe.nom} ({groupe.filiere_code} / {groupe.niveau_nom})"
+        titre = f"Emploi du temps â€” {groupe.nom} ({groupe.filiere_code} / {groupe.niveau_nom})"
         return [(titre, Seance.groupes.any(Groupe.id == groupe.id), True, _departement_groupe(groupe))]
     if cible == "enseignant":
         enseignant = db.get(Enseignant, cible_id)
@@ -315,7 +315,7 @@ def _cibles(db: Session, cible: str, cible_id: int | None):
             raise ValueError("Enseignant introuvable")
         return [
             (
-                f"Emploi du temps — {enseignant.nom_complet}",
+                f"Emploi du temps â€” {enseignant.nom_complet}",
                 Seance.enseignant_id == cible_id,
                 True,
                 enseignant.departement,
@@ -325,7 +325,7 @@ def _cibles(db: Session, cible: str, cible_id: int | None):
         salle = db.get(Salle, cible_id)
         if not salle:
             raise ValueError("Salle introuvable")
-        return [(f"Emploi du temps — Salle {salle.nom}", Seance.salle_id == cible_id, True, None)]
+        return [(f"Emploi du temps â€” Salle {salle.nom}", Seance.salle_id == cible_id, True, None)]
     if cible == "niveau":
         niveau = db.get(Niveau, cible_id)
         if not niveau:
@@ -334,7 +334,7 @@ def _cibles(db: Session, cible: str, cible_id: int | None):
         groupes = db.query(Groupe).filter(Groupe.niveau_id == cible_id).order_by(Groupe.nom).all()
         return [
             (
-                f"Emploi du temps — {g.nom} ({niveau.nom} / {niveau.filiere_code})",
+                f"Emploi du temps â€” {g.nom} ({niveau.nom} / {niveau.filiere_code})",
                 Seance.groupes.any(Groupe.id == g.id),
                 True,
                 departement,
@@ -405,43 +405,50 @@ def generer_pdf_heures(
     libelle: str,
     nom_fichier: str,
 ) -> tuple[BytesIO, str]:
-    """PDF du suivi des heures à partir des lignes du rapport partagé.
+    """PDF du suivi des heures Ã  partir des lignes du rapport partagÃ©.
 
     ``lignes`` provient de :func:`app.routers.heures.lignes_heures` : les
-    volumes affichés sont donc identiques à ceux de l'API, du CSV et de la
-    page « Heures enseignants ».
+    volumes affichÃ©s sont donc identiques Ã  ceux de l'API, du CSV et de la
+    page Â« Heures enseignants Â».
     """
     tampon = BytesIO()
     doc = SimpleDocTemplate(
         tampon,
-        pagesize=A4,
-        leftMargin=1.5 * cm,
-        rightMargin=1.5 * cm,
-        topMargin=1.4 * cm,
-        bottomMargin=1.4 * cm,
+        pagesize=landscape(A4),
+        leftMargin=1.2 * cm,
+        rightMargin=1.2 * cm,
+        topMargin=1.2 * cm,
+        bottomMargin=1.2 * cm,
         title="Suivi des heures enseignants",
     )
     elements = [
         Paragraph("Suivi des heures enseignants", _styles()["titre"]),
         Paragraph(
-            f"{escape(libelle)} — généré le {datetime.now().strftime('%d/%m/%Y')}",
+            f"{escape(libelle)} â€” gÃ©nÃ©rÃ© le {datetime.now().strftime('%d/%m/%Y')}",
             _styles()["sous_titre"],
         ),
         Spacer(1, 6),
     ]
 
+    style_ecue = ParagraphStyle(
+        "ecue_heures",
+        parent=_styles()["cellule"],
+        fontSize=6.5,
+        leading=7.8,
+    )
     donnees = [
         [
-            "Prénom",
+            "PrÃ©nom",
             "Nom",
             "Matricule",
-            "Département",
+            "DÃ©partement",
             "Heures dues",
             "Heures suppl.",
-            "Planifiées",
-            "Effectuées",
+            "PlanifiÃ©es",
+            "EffectuÃ©es",
             "Reste",
             "Taux",
+            "ECUE (cours effectuÃ©s)",
         ]
     ]
     total_planifiees = 0.0
@@ -457,18 +464,29 @@ def generer_pdf_heures(
         total_effectuees += effectuees
         total_heures_dues += heures_dues
         total_supplementaires += supplementaires
+        ecues_effectues = []
+        vus: set[str] = set()
+        for ecue in (ligne.get("ecues") or []):
+            if float(ecue.get("effectuees") or 0) <= 0:
+                continue
+            nom_ecue = str(ecue.get("nom") or ecue.get("code") or "").strip()
+            if not nom_ecue or nom_ecue in vus:
+                continue
+            vus.add(nom_ecue)
+            ecues_effectues.append(nom_ecue)
         donnees.append(
             [
-                str(ligne.get("prenom") or "—"),
+                str(ligne.get("prenom") or "â€”"),
                 str(ligne.get("nom_famille") or ligne.get("nom") or ""),
-                str(ligne.get("matricule") or "—"),
-                str(ligne.get("departement") or "—"),
+                str(ligne.get("matricule") or "â€”"),
+                str(ligne.get("departement") or "â€”"),
                 f"{heures_dues:g} h",
                 f"{supplementaires:g} h",
                 f"{planifiees:g} h",
                 f"{effectuees:g} h",
                 f"{max(0.0, planifiees - effectuees):g} h",
                 f"{(effectuees / planifiees * 100) if planifiees else 0:.0f} %",
+                Paragraph(escape(", ".join(ecues_effectues)) or "â€”", style_ecue),
             ]
         )
 
@@ -486,23 +504,26 @@ def generer_pdf_heures(
                 f"{total_effectuees:g} h",
                 f"{reste_total:g} h",
                 f"{(total_effectuees / total_planifiees * 100) if total_planifiees else 0:.0f} %",
+                "",
             ]
         )
 
     tableau = Table(
         donnees,
         colWidths=[
+            1.8 * cm,
             2.0 * cm,
-            2.2 * cm,
-            1.5 * cm,
-            2.2 * cm,
+            1.3 * cm,
+            2.0 * cm,
             1.1 * cm,
-            1.4 * cm,
-            1.4 * cm,
-            1.4 * cm,
-            1.1 * cm,
+            1.2 * cm,
+            1.2 * cm,
+            1.2 * cm,
             1.0 * cm,
+            0.9 * cm,
+            7.8 * cm,
         ],
+        repeatRows=1,
     )
     tableau.setStyle(
         TableStyle(
@@ -533,14 +554,14 @@ def generer_pdf_heures(
     elements.append(Spacer(1, 8))
     if lignes:
         note = (
-            "Les heures planifiées correspondent aux volumes déclarés des "
-            "affectations ; les heures effectuées aux séances marquées "
-            "« effectuée ». Pour un vacataire, toutes les heures effectuées "
-            "sont des heures supplémentaires ; pour un permanent, seul le "
-            "dépassement de ses heures dues est compté."
+            "Les heures planifiÃ©es correspondent aux volumes dÃ©clarÃ©s des "
+            "affectations ; les heures effectuÃ©es aux sÃ©ances marquÃ©es "
+            "Â« effectuÃ©e Â». Pour un vacataire, toutes les heures effectuÃ©es "
+            "sont des heures supplÃ©mentaires ; pour un permanent, seul le "
+            "dÃ©passement de ses heures dues est comptÃ©."
         )
     else:
-        note = "Aucune heure enregistrée pour cette période."
+        note = "Aucune heure enregistrÃ©e pour cette pÃ©riode."
     elements.append(
         Paragraph(
             note,
@@ -553,7 +574,7 @@ def generer_pdf_heures(
 
 
 def _heures_courtes_pdf(valeur) -> str:
-    """12.0 → « 12 », 12.5 → « 12,5 » (format français des volumes)."""
+    """12.0 â†’ Â« 12 Â», 12.5 â†’ Â« 12,5 Â» (format franÃ§ais des volumes)."""
     nombre = float(valeur or 0)
     if abs(nombre - round(nombre)) < 0.0001:
         return str(int(round(nombre)))
@@ -561,12 +582,12 @@ def _heures_courtes_pdf(valeur) -> str:
 
 
 def _date_longue_fr(valeur: datetime) -> str:
-    """« 30 novembre 2026 » : même format que sur les relevés de notes."""
+    """Â« 30 novembre 2026 Â» : mÃªme format que sur les relevÃ©s de notes."""
     return f"{valeur.day:02d} {MOIS_FR[valeur.month - 1]} {valeur.year}"
 
 
 def _bloc_signature_edt(styles, signataires: dict, enseignant: dict):
-    """Signature de l'enseignant à gauche, signataire des relevés à droite."""
+    """Signature de l'enseignant Ã  gauche, signataire des relevÃ©s Ã  droite."""
     signataires = signataires or {}
     signataire = signataires.get("releve") or {}
     ville = str(signataires.get("ville") or LIEU_SIGNATURE_DEFAUT).strip() or LIEU_SIGNATURE_DEFAUT
@@ -578,7 +599,7 @@ def _bloc_signature_edt(styles, signataires: dict, enseignant: dict):
     matricule = str(enseignant.get("matricule") or "").strip()
 
     date_ligne = Table(
-        [[Paragraph(f"Fait à {escape(ville)}, le {_date_longue_fr(datetime.now())}", styles["date_lieu"])]],
+        [[Paragraph(f"Fait Ã  {escape(ville)}, le {_date_longue_fr(datetime.now())}", styles["date_lieu"])]],
         colWidths=[9 * cm],
     )
     date_ligne.setStyle(
@@ -644,7 +665,7 @@ TAILLES_CELLULE_EDT = (
 
 
 def _index_style_cellule(grille: list[list[str]]) -> int:
-    """Police grande par défaut, réduite seulement pour les grilles denses."""
+    """Police grande par dÃ©faut, rÃ©duite seulement pour les grilles denses."""
     lignes = 0
     maximum_cellule = 0
     for ligne in grille:
@@ -662,10 +683,10 @@ def _index_style_cellule(grille: list[list[str]]) -> int:
 
 
 def generer_pdf_edt_individuels(rapport: dict, db: Session) -> tuple[BytesIO, str]:
-    """Un seul PDF, une page par enseignant, avec la grille jour × créneau.
+    """Un seul PDF, une page par enseignant, avec la grille jour Ã— crÃ©neau.
 
-    Les données proviennent de :func:`app.edt_individuels.rapport_edt_individuels`
-    : les volumes affichés sont donc exactement ceux de l'API et de l'écran.
+    Les donnÃ©es proviennent de :func:`app.edt_individuels.rapport_edt_individuels`
+    : les volumes affichÃ©s sont donc exactement ceux de l'API et de l'Ã©cran.
     """
     styles = _styles()
     entete_style = ParagraphStyle(
@@ -681,7 +702,7 @@ def generer_pdf_edt_individuels(rapport: dict, db: Session) -> tuple[BytesIO, st
         leading=10,
         fontName="Helvetica-Bold",
     )
-    libelle_type = str(rapport.get("libelle_type") or "Heures effectuées")
+    libelle_type = str(rapport.get("libelle_type") or "Heures effectuÃ©es")
     type_emploi = str(rapport.get("type") or "effectuees")
     suffixe_type = "effectuees" if type_emploi == "effectuees" else "planifiees"
     signataires = lire_signataires(db)
@@ -707,7 +728,7 @@ def generer_pdf_edt_individuels(rapport: dict, db: Session) -> tuple[BytesIO, st
             [
                 Paragraph("Emplois du temps individuels", styles["titre"]),
                 Paragraph(
-                    f"{escape(str(rapport.get('libelle') or ''))} — aucun enseignant enregistré.",
+                    f"{escape(str(rapport.get('libelle') or ''))} â€” aucun enseignant enregistrÃ©.",
                     styles["sous_titre"],
                 ),
             ]
@@ -717,25 +738,25 @@ def generer_pdf_edt_individuels(rapport: dict, db: Session) -> tuple[BytesIO, st
             elements.append(PageBreak())
 
         nom = escape(str(enseignant.get("nom_complet") or ""))
-        matricule = escape(str(enseignant.get("matricule") or "—"))
-        date_naissance = escape(str(enseignant.get("date_naissance") or "—"))
-        lieu_naissance = escape(str(enseignant.get("lieu_naissance") or "—"))
+        matricule = escape(str(enseignant.get("matricule") or "â€”"))
+        date_naissance = escape(str(enseignant.get("date_naissance") or "â€”"))
+        lieu_naissance = escape(str(enseignant.get("lieu_naissance") or "â€”"))
         total = _heures_courtes_pdf(enseignant.get("heures"))
-        mot_total = "effectuées" if type_emploi == "effectuees" else "planifiées"
+        mot_total = "effectuÃ©es" if type_emploi == "effectuees" else "planifiÃ©es"
         dates_libelle = escape(str((rapport.get("dates") or {}).get("libelle") or ""))
         supplementaires = ""
         if rapport.get("afficher_heures_supplementaires"):
             heures_supp = _heures_courtes_pdf(enseignant.get("heures_supplementaires"))
-            supplementaires = f" · Total Heures supplémentaires : {heures_supp} h"
+            supplementaires = f" Â· Total Heures supplÃ©mentaires : {heures_supp} h"
         elements.append(
-            Paragraph(f"Emploi du temps individuel — {nom}", styles["titre"])
+            Paragraph(f"Emploi du temps individuel â€” {nom}", styles["titre"])
         )
         elements.append(
             Paragraph(
                 f"{escape(str(rapport.get('libelle') or ''))}"
                 + (f" ({dates_libelle})" if dates_libelle else "")
-                + f" · Matricule {matricule} · "
-                f"Né(e) le {date_naissance} à {lieu_naissance} · Total {mot_total} : {total} h"
+                + f" Â· Matricule {matricule} Â· "
+                f"NÃ©(e) le {date_naissance} Ã  {lieu_naissance} Â· Total {mot_total} : {total} h"
                 + supplementaires,
                 styles["sous_titre"],
             )
@@ -782,7 +803,7 @@ def generer_pdf_edt_individuels(rapport: dict, db: Session) -> tuple[BytesIO, st
                 alignment=TA_CENTER,
             )
             donnees = [
-                [Paragraph("Créneau", entete_style)]
+                [Paragraph("CrÃ©neau", entete_style)]
                 + [Paragraph(jour, entete_style) for jour in JOURS]
             ]
             styles_cellules = []
@@ -800,7 +821,7 @@ def generer_pdf_edt_individuels(rapport: dict, db: Session) -> tuple[BytesIO, st
                             )
                         )
                     else:
-                        ligne.append(Paragraph("—", styles["vide"]))
+                        ligne.append(Paragraph("â€”", styles["vide"]))
                 donnees.append(ligne)
 
             tableau = Table(
@@ -829,9 +850,9 @@ def generer_pdf_edt_individuels(rapport: dict, db: Session) -> tuple[BytesIO, st
         elements.append(Spacer(1, 5))
         elements.append(
             Paragraph(
-                f"Entre parenthèses : {escape(libelle_type.lower())} de l'ECUE dans ce créneau "
-                "sur la période sélectionnée. Généré le "
-                + datetime.now().strftime("%d/%m/%Y à %H:%M"),
+                f"Entre parenthÃ¨ses : {escape(libelle_type.lower())} de l'ECUE dans ce crÃ©neau "
+                "sur la pÃ©riode sÃ©lectionnÃ©e. GÃ©nÃ©rÃ© le "
+                + datetime.now().strftime("%d/%m/%Y Ã  %H:%M"),
                 ParagraphStyle(
                     "note_edt_individuel",
                     fontSize=7.5,

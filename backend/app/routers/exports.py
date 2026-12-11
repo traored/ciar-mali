@@ -239,9 +239,20 @@ def export_heures_csv(
             "Heures effectuées",
             "Reste à faire",
             "Taux (%)",
+            "ECUE",
         ]
     )
     for ligne in donnees["lignes"]:
+        ecues_effectues = []
+        vus = set()
+        for ecue in (ligne.get("ecues") or []):
+            if float(ecue.get("effectuees") or 0) <= 0:
+                continue
+            nom_ecue = str(ecue.get("nom") or ecue.get("code") or "").strip()
+            if not nom_ecue or nom_ecue in vus:
+                continue
+            vus.add(nom_ecue)
+            ecues_effectues.append(nom_ecue)
         writer.writerow(
             [
                 ligne.get("prenom") or "",
@@ -254,6 +265,7 @@ def export_heures_csv(
                 str(ligne["effectuees"]).replace(".", ","),
                 str(ligne["reste_a_faire"]).replace(".", ","),
                 str(ligne["taux"]).replace(".", ","),
+                ", ".join(ecues_effectues),
             ]
         )
     totaux = donnees.get("totaux") or {}
@@ -270,6 +282,7 @@ def export_heures_csv(
                 str(totaux.get("effectuees", 0)).replace(".", ","),
                 str(totaux.get("reste_a_faire", 0)).replace(".", ","),
                 str(totaux.get("taux", 0)).replace(".", ","),
+                "",
             ]
         )
     contenu = sortie.getvalue().encode("utf-8")
