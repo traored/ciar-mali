@@ -227,6 +227,7 @@ def export_heures_csv(
         semestre_numero=semestre_numero,
         annee=annee,
         parite=parite,
+        niveau_id=niveau_id,
     )
     sortie = StringIO()
     sortie.write("\ufeff")
