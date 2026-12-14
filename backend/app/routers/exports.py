@@ -470,8 +470,14 @@ def export_rapport_activites(
         heures_par_mois.append({"mois": f"{mois_noms[m]} {y}", "heures": round(mois_map[cle], 1)})
 
     lignes = donnees.get("lignes", [])
-    total_heures_affectees = round(sum(float(l.get("planifiees") or 0) for l in lignes), 1)
-    total_heures_effectuees = round(sum(float(l.get("effectuees") or 0) for l in lignes), 1)
+    # Source de vérité : somme des progressions ECUE affichées (cohérente avec le
+    # tableau du PDF). Repli sur les totaux du rapport d'heures si aucune progression.
+    if progressions:
+        total_heures_affectees = round(sum(float(x.get("planifiees") or 0) for x in progressions), 1)
+        total_heures_effectuees = round(sum(float(x.get("effectuees") or 0) for x in progressions), 1)
+    else:
+        total_heures_affectees = round(sum(float(l.get("planifiees") or 0) for l in lignes), 1)
+        total_heures_effectuees = round(sum(float(l.get("effectuees") or 0) for l in lignes), 1)
     taux_realisation = round((total_heures_effectuees / total_heures_affectees * 100), 1) if total_heures_affectees else 0.0
 
     rapport = {
