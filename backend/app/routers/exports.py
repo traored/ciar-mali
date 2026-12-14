@@ -181,6 +181,7 @@ def export_heures(
     semestre_numero: int | None = Query(None, ge=1, le=10),
     annee: str | None = Query(None),
     parite: str | None = Query(None),
+    niveau_id: int | None = Query(None),
     db: Session = Depends(get_db),
     utilisateur: Utilisateur = Depends(utilisateur_courant),
 ):
@@ -217,6 +218,7 @@ def export_heures_csv(
     semestre_numero: int | None = Query(None, ge=1, le=10),
     annee: str | None = Query(None),
     parite: str | None = Query(None),
+    niveau_id: int | None = Query(None),
     db: Session = Depends(get_db),
     utilisateur: Utilisateur = Depends(utilisateur_courant),
 ):
