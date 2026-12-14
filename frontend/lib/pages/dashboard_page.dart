@@ -248,34 +248,14 @@ class _DashboardPageState extends State<DashboardPage> {
 
   /// Applique le filtre niveau.
   ///
-  /// Un niveau précis ouvre son semestre courant. « Tous les niveaux » retire
-  /// le filtre de niveau (sur le semestre courant, ou sur la période impairs/pairs
-  /// si ce mode est déjà actif).
+  /// Le filtre de niveau s'applique sur le semestre/période actuellement
+  /// sélectionné(e) (pas de saut automatique vers un autre semestre).
   Future<void> _appliquerNiveau(int? niveauId) async {
     if (!mounted) return;
-    final app = context.read<AppState>();
-
-    if (niveauId != null) {
-      setState(() {
-        _niveauId = niveauId;
-        _parite = null;
-      });
-      final cible = app.semestreCourantNiveau(niveauId) ??
-          app.semestreIdParPeriode(
-            periodeDeSemestre(null),
-            annee: app.anneeCourante,
-          );
-      if (cible != null && cible != app.semestreId) {
-        await _selectionnerSemestre(cible, conserverNiveau: true);
-      } else {
-        _semestreSuivi = app.semestreId;
-      }
-    } else {
-      // Tous les niveaux : on conserve le semestre/période en cours.
-      setState(() => _niveauId = null);
-      _semestreSuivi = app.semestreId;
-    }
-
+    setState(() {
+      _niveauId = niveauId;
+      if (niveauId != null) _parite = null; // un niveau précis => semestre précis
+    });
     if (!mounted) return;
     await _charger();
   }
