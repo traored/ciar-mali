@@ -31,6 +31,7 @@ from ..models import (
     Seance,
     Semestre,
     UE,
+    Surveillance,
 )
 from ..security import admin_ou_gestionnaire
 
@@ -303,7 +304,8 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
 
     if niveau_ids:
         niveau_ids_set = set(niveau_ids)
-        seances = [s for s in seances if (not _seance_niveau_ids(s)) or (_seance_niveau_ids(s) & niveau_ids_set)]
+        # ne garder que les séances rattachées aux niveaux sélectionnés
+        seances = [s for s in seances if _seance_niveau_ids(s) & niveau_ids_set]
 
     prevues = list(seances)
     realisees = [s for s in seances if (s.statut or "").lower() == "effectuee"]
@@ -323,11 +325,47 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
                 continue
         return total
 
-    h_prevues = heures(prevues)
-    h_realisees = heures(realisees)
+    # Totaux heures affectées / effectuées : source canonique (affectations + séances),
+    # filtrée par semestres sélectionnés + niveaux sélectionnés + année.
+    try:
+        from .heures import lignes_heures
+        lignes_h = []
+        for nid in (niveau_ids or [None]):
+            lignes_h.extend(lignes_heures(db, semestres, niveau_id=nid))
+        # dédoublonner (un enseignant peut apparaître si plusieurs niveaux)
+        vus_h = set()
+        h_prevues = 0.0
+        h_realisees = 0.0
+        for l in lignes_h:
+            cle = l.get("enseignant_id") or (l.get("nom"), l.get("prenom"))
+            # si pas de filtre niveau, lignes_heures déjà global -> pas de doublon
+            if niveau_ids:
+                # agréger par enseignant+ecue pour éviter doublons multi-niveaux
+                pass
+            # on somme via lignes uniques par enseignant quand pas de niveau_ids
+        if not niveau_ids:
+            h_prevues = round(sum(float(l.get("planifiees") or 0) for l in lignes_h), 1)
+            h_realisees = round(sum(float(l.get("effectuees") or 0) for l in lignes_h), 1)
+        else:
+            # par niveau: sommer les ecues (uniques par code+enseignant) pour éviter double comptage
+            seen = set()
+            for l in lignes_h:
+                ens = l.get("enseignant_id")
+                for ec in (l.get("ecues") or []):
+                    key = (ens, ec.get("code"), ec.get("nom"))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    h_prevues += float(ec.get("planifiees") or 0)
+                    h_realisees += float(ec.get("effectuees") or 0)
+            h_prevues = round(h_prevues, 1)
+            h_realisees = round(h_realisees, 1)
+    except Exception:
+        h_prevues = heures(prevues)
+        h_realisees = heures(realisees)
     taux_exec = round((h_realisees / h_prevues * 100), 1) if h_prevues else 0.0
 
-    # par type
+    # par type (basé sur les séances filtrées)
     par_type = {}
     for t in ["CM", "TD", "TP"]:
         p_list = [s for s in prevues if (s.type_seance or "").upper() == t]
@@ -352,6 +390,54 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
         evaluations = filtered
     nb_evals = len(evaluations)
 
+    # surveillances (espace Surveillances) pour le calendrier académique / évaluations
+    surveillances = []
+    try:
+        surv_q = db.query(Surveillance)
+        if sem_ids:
+            surv_q = surv_q.filter(Surveillance.semestre_id.in_(sem_ids))
+        if niveau_ids:
+            surv_q = surv_q.filter((Surveillance.niveau_id.in_(niveau_ids)) | (Surveillance.niveau_id == None))
+        surveillances = surv_q.order_by(Surveillance.date_evaluation.asc()).all()
+    except Exception:
+        surveillances = []
+
+    def _fmt_date(d):
+        try:
+            return d.strftime("%d/%m/%Y") if d else ""
+        except Exception:
+            return str(d or "")
+
+    def _resume_surv(items):
+        if not items:
+            return "—", "—", "Aucune surveillance enregistrée"
+        dates = [i.date_evaluation for i in items if getattr(i, "date_evaluation", None)]
+        prevue = ""
+        if dates:
+            dmin, dmax = min(dates), max(dates)
+            prevue = _fmt_date(dmin) if dmin == dmax else f"{_fmt_date(dmin)} au {_fmt_date(dmax)}"
+        effective = prevue
+        obs = f"{len(items)} surveillance(s)"
+        return prevue or "—", effective or "—", obs
+
+    surv_par_type = {"cc": [], "examen": [], "rattrapage": [], "soutenance": []}
+    for sv in surveillances:
+        t = (getattr(sv, "type_evaluation", "") or "").strip().lower()
+        if "rattr" in t or "session 2" in t:
+            surv_par_type["rattrapage"].append(sv)
+        elif "sout" in t:
+            surv_par_type["soutenance"].append(sv)
+        elif "cc" in t or "contr" in t or "continu" in t:
+            surv_par_type["cc"].append(sv)
+        else:
+            surv_par_type["examen"].append(sv)
+    calendrier_eval = {
+        "cc": _resume_surv(surv_par_type["cc"]),
+        "examen": _resume_surv(surv_par_type["examen"]),
+        "rattrapage": _resume_surv(surv_par_type["rattrapage"]),
+        "soutenance": _resume_surv(surv_par_type["soutenance"]),
+    }
+
     # résultats finaux : semestre 2 (demandé)
     sem2_ids = [s.id for s in semestres_annee if _numero_semestre(s) == 2]
     resultats = []
@@ -370,12 +456,15 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
         key = (getattr(r, "inscription_id", None), getattr(r, "semestre_id", None))
         if key not in dernier or (getattr(r, "id", 0) or 0) > (getattr(dernier[key], "id", 0) or 0):
             dernier[key] = r
-    # map inscription -> niveau
+    # map inscription -> niveau (uniquement inscriptions du périmètre)
     ins_map = {i.id: i for i in inscriptions}
+    niveau_ids_set = set(niveau_ids) if niveau_ids else None
     par_niveau = {}
     for r in dernier.values():
         ins = ins_map.get(getattr(r, "inscription_id", None))
         if not ins:
+            continue
+        if niveau_ids_set is not None and ins.niveau_id not in niveau_ids_set:
             continue
         niv = niveau_map.get(ins.niveau_id)
         nom_niv = niv.nom if niv else f"Niveau {ins.niveau_id}"
@@ -401,40 +490,67 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
         total_ins += n_ins
     taux_global = round((total_admis / total_ins * 100), 1) if total_ins else 0.0
 
-    # exécution par niveau (heures)
-    par_niveau_exec = {}
-    for s in prevues:
-        niv_noms = []
-        for g in (s.groupes or []):
-            nid = groupe_niveau_id.get(g.id)
-            if niveau_ids and nid not in set(niveau_ids):
-                continue
-            nom_niv = groupe_niveau.get(g.id, "")
-            if nom_niv:
-                niv_noms.append(nom_niv)
-        if not niv_noms:
-            continue
-        # éviter double comptage sur un même niveau
-        niv_noms = sorted(set(niv_noms))
-        duree = 0.0
-        c = s.creneau
-        if c and c.debut and c.fin:
-            try:
-                fmt = "%H:%M"
-                d1 = datetime.strptime(c.debut, fmt); d2 = datetime.strptime(c.fin, fmt)
-                duree = max((d2 - d1).total_seconds() / 3600.0, 0.0)
-            except Exception:
-                duree = 0.0
-        for niv_nom in niv_noms:
-            agg = par_niveau_exec.setdefault(niv_nom, {"prevues": 0.0, "realisees": 0.0})
-            agg["prevues"] += duree
-            if (s.statut or "").lower() == "effectuee":
-                agg["realisees"] += duree
+    # exécution par niveau (heures affectées / effectuées) — source canonique
     lignes_exec = []
-    for nom, agg in sorted(par_niveau_exec.items()):
-        p_val = round(agg["prevues"], 1); r_val = round(agg["realisees"], 1)
-        taux = round((r_val / p_val * 100), 1) if p_val else 0.0
-        lignes_exec.append({"niveau": nom, "prevues": p_val, "realisees": r_val, "taux": taux})
+    try:
+        from .heures import lignes_heures as _lignes_heures_niv
+        niveaux_exec = niveaux_scope if niveau_ids else niveaux
+        for niv in niveaux_exec:
+            if not niv or not niv.id:
+                continue
+            lignes_n = _lignes_heures_niv(db, semestres, niveau_id=niv.id)
+            if not lignes_n:
+                continue
+            # dédoublonner par enseignant+ECUE
+            seen = set()
+            p_val = 0.0
+            r_val = 0.0
+            for l in lignes_n:
+                ens = l.get("enseignant_id")
+                for ec in (l.get("ecues") or []):
+                    key = (ens, ec.get("code"), ec.get("nom"))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    p_val += float(ec.get("planifiees") or 0)
+                    r_val += float(ec.get("effectuees") or 0)
+            p_val = round(p_val, 1); r_val = round(r_val, 1)
+            if p_val == 0 and r_val == 0:
+                continue
+            taux = round((r_val / p_val * 100), 1) if p_val else 0.0
+            lignes_exec.append({"niveau": niv.nom, "prevues": p_val, "realisees": r_val, "taux": taux})
+    except Exception:
+        par_niveau_exec = {}
+        for s in prevues:
+            niv_noms = []
+            for g in (s.groupes or []):
+                nid = groupe_niveau_id.get(g.id)
+                if niveau_ids and nid not in set(niveau_ids):
+                    continue
+                nom_niv = groupe_niveau.get(g.id, "")
+                if nom_niv:
+                    niv_noms.append(nom_niv)
+            if not niv_noms:
+                continue
+            niv_noms = sorted(set(niv_noms))
+            duree = 0.0
+            c = s.creneau
+            if c and c.debut and c.fin:
+                try:
+                    fmt = "%H:%M"
+                    d1 = datetime.strptime(c.debut, fmt); d2 = datetime.strptime(c.fin, fmt)
+                    duree = max((d2 - d1).total_seconds() / 3600.0, 0.0)
+                except Exception:
+                    duree = 0.0
+            for niv_nom in niv_noms:
+                agg = par_niveau_exec.setdefault(niv_nom, {"prevues": 0.0, "realisees": 0.0})
+                agg["prevues"] += duree
+                if (s.statut or "").lower() == "effectuee":
+                    agg["realisees"] += duree
+        for nom, agg in sorted(par_niveau_exec.items()):
+            p_val = round(agg["prevues"], 1); r_val = round(agg["realisees"], 1)
+            taux = round((r_val / p_val * 100), 1) if p_val else 0.0
+            lignes_exec.append({"niveau": nom, "prevues": p_val, "realisees": r_val, "taux": taux})
 
     return {
         "nb_enseignants": nb_ens,
@@ -448,6 +564,7 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
         "taux_exec": taux_exec,
         "par_type": par_type,
         "nb_evals": nb_evals,
+        "calendrier_eval": calendrier_eval,
         "lignes_resultats": lignes_resultats,
         "taux_reussite_global": taux_global,
         "lignes_exec": lignes_exec,
@@ -707,7 +824,7 @@ def generer_rapport_docx(db: Session, payload: dict) -> tuple[BytesIO, str]:
     if len(tables) > 1:
         t = tables[1]
         lignes = [
-            ["Enseignements programmés (heures)", str(stats["h_prevues"]), str(stats["h_prevues"]), "Basé sur les séances planifiées"],
+            ["Enseignements programmés (heures)", str(stats["h_prevues"]), str(stats["h_prevues"]), "Heures affectées (planifiées)"],
             ["Enseignements réalisés (heures)", str(stats["h_prevues"]), str(stats["h_realisees"]), f"{stats['taux_exec']} %"],
             ["Étudiants inscrits", str(stats["nb_inscrits"]), str(stats["nb_inscrits"]), annee or ""],
             ["Taux de réussite global", "-", f"{stats['taux_reussite_global']} %", "Basé sur les délibérations"],
@@ -734,7 +851,7 @@ def generer_rapport_docx(db: Session, payload: dict) -> tuple[BytesIO, str]:
     if len(tables) > 4:
         lignes = []
         for l in stats["lignes_exec"]:
-            lignes.append([l["niveau"], "Tous ECUE (global)", str(l["prevues"]), str(l["realisees"]), f"{l['taux']} %", "Calculé depuis les séances"])
+            lignes.append([l["niveau"], "Tous ECUE (global)", str(l["prevues"]), str(l["realisees"]), f"{l['taux']} %", "Heures affectées / effectuées"])
         if not lignes:
             lignes = [["[Niveau]", "[ECUE]", str(stats["h_prevues"]), str(stats["h_realisees"]), f"{stats['taux_exec']} %", "Aucune séance trouvée pour la période"]]
         _remplir_table_lignes(tables[4], lignes, ["n","u","p","r","t","o"], keep_header_rows=1)
@@ -755,10 +872,13 @@ def generer_rapport_docx(db: Session, payload: dict) -> tuple[BytesIO, str]:
 
     if len(tables) > 6:
         t = tables[6]
-        _set_cell(t, 1, 3, "Voir calendrier/évaluations dans le système")
-        _set_cell(t, 2, 3, "Voir calendrier des examens")
-        _set_cell(t, 3, 3, "À renseigner")
-        _set_cell(t, 4, 3, "À renseigner")
+        cal = stats.get("calendrier_eval") or {}
+        mapping = [(1, "cc"), (2, "examen"), (3, "rattrapage"), (4, "soutenance")]
+        for row, key in mapping:
+            prevue, effective, obs = cal.get(key, ("—", "—", "Aucune surveillance enregistrée"))
+            _set_cell(t, row, 1, prevue)
+            _set_cell(t, row, 2, effective)
+            _set_cell(t, row, 3, obs)
 
     if len(tables) > 7:
         lignes = []
