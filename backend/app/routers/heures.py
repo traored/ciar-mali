@@ -593,7 +593,14 @@ def rapport_heures(
     parite_demandee = periode in ("impairs", "pairs")
     numero_demande = semestre_numero
 
-    if semestre_id is not None:
+    # Priorité : parité explicite > semestre_id > numéro > semestre actif.
+    # (le front envoie souvent semestre_id en même temps que parite)
+    if parite_demandee:
+        semestres_cibles = semestres_periode(db, annee, periode)
+        if not semestres_cibles:
+            return _rapport_vide(annee, parite=periode)
+        semestre = semestres_cibles[0]
+    elif semestre_id is not None:
         semestre = db.get(Semestre, semestre_id) or db.query(Semestre).first()
         if not semestre:
             raise HTTPException(404, "Aucun semestre configuré")
@@ -602,11 +609,6 @@ def rapport_heures(
         semestres_cibles = semestres_numero(db, annee, numero_demande)
         if not semestres_cibles:
             return _rapport_vide(annee, numero=numero_demande)
-        semestre = semestres_cibles[0]
-    elif parite_demandee:
-        semestres_cibles = semestres_periode(db, annee, periode)
-        if not semestres_cibles:
-            return _rapport_vide(annee, parite=periode)
         semestre = semestres_cibles[0]
     else:
         semestre = (
