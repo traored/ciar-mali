@@ -577,6 +577,7 @@ def rapport_heures(
     enseignant_id: Optional[int] = Query(None),
     annee: Optional[str] = Query(None),
     parite: Optional[str] = Query(None),
+    niveau_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     utilisateur: Utilisateur = Depends(utilisateur_courant),
 ):
@@ -638,7 +639,7 @@ def rapport_heures(
             }
         enseignant_id = utilisateur.enseignant_id
 
-    lignes = lignes_heures(db, semestres_cibles, enseignant_id=enseignant_id)
+    lignes = lignes_heures(db, semestres_cibles, enseignant_id=enseignant_id, niveau_id=niveau_id)
 
     total_planifiees = round(sum(l["planifiees"] for l in lignes), 1)
     total_effectuees = round(sum(l["effectuees"] for l in lignes), 1)

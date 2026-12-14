@@ -182,7 +182,6 @@ class _DashboardPageState extends State<DashboardPage> {
     super.initState();
     final app = context.read<AppState>();
     _semestreSuivi = app.semestreId;
-    _niveauId = _niveauParDefautDuSemestre(app, app.semestreId);
     _charger();
   }
 
@@ -210,14 +209,6 @@ class _DashboardPageState extends State<DashboardPage> {
       });
       if (mounted) {
         setState(() => _donnees = donnees as Map<String, dynamic>);
-        if (_niveauId == null && _parite == null && app.semestreId != null) {
-          final candidat = _niveauDepuisReponse(app, _donnees);
-          if (candidat != null) {
-            setState(() => _niveauId = candidat);
-            await _charger();
-            return;
-          }
-        }
       }
     } catch (e) {
       if (mounted) setState(() => _erreur = e.toString());
@@ -234,9 +225,8 @@ class _DashboardPageState extends State<DashboardPage> {
     if (!mounted) return;
     final app = context.read<AppState>();
     _semestreSuivi = id;
-    final niveau = conserverNiveau
-        ? _niveauId
-        : _niveauParDefautDuSemestre(app, id, actuel: _niveauId);
+    final ids = _idsNiveauxDuSemestre(app, id).toSet();
+    final niveau = (_niveauId != null && ids.contains(_niveauId)) ? _niveauId : null;
     setState(() {
       _parite = null;
       _niveauId = niveau;
@@ -248,28 +238,28 @@ class _DashboardPageState extends State<DashboardPage> {
   Future<void> _ajusterNiveauAuSemestre(int? semestreId) async {
     if (!mounted || semestreId == null) return;
     final app = context.read<AppState>();
+    final ids = _idsNiveauxDuSemestre(app, semestreId).toSet();
     setState(() {
       _parite = null;
-      _niveauId = _niveauParDefautDuSemestre(
-        app,
-        semestreId,
-        actuel: _niveauId,
-      );
+      if (_niveauId != null && !ids.contains(_niveauId)) _niveauId = null;
     });
     await _charger();
   }
 
-  /// Applique le filtre niveau et aligne le semestre sur la période courante.
+  /// Applique le filtre niveau.
   ///
-  /// Un niveau précis ouvre son semestre courant ; « Tous les niveaux » ouvre
-  /// les semestres impairs ou pairs de l'année universitaire courante.
+  /// Un niveau précis ouvre son semestre courant. « Tous les niveaux » retire
+  /// le filtre de niveau (sur le semestre courant, ou sur la période impairs/pairs
+  /// si ce mode est déjà actif).
   Future<void> _appliquerNiveau(int? niveauId) async {
     if (!mounted) return;
-    setState(() => _niveauId = niveauId);
     final app = context.read<AppState>();
 
     if (niveauId != null) {
-      setState(() => _parite = null);
+      setState(() {
+        _niveauId = niveauId;
+        _parite = null;
+      });
       final cible = app.semestreCourantNiveau(niveauId) ??
           app.semestreIdParPeriode(
             periodeDeSemestre(null),
@@ -281,17 +271,9 @@ class _DashboardPageState extends State<DashboardPage> {
         _semestreSuivi = app.semestreId;
       }
     } else {
-      final periode = periodeDeSemestre(null);
-      setState(() => _parite = periode);
-      await app.definirFiltres(annee: app.anneeCourante, periode: periode);
-      var cible = app.semestreIdParPeriode(periode, annee: app.anneeCourante);
-      cible ??= _semestreParPeriode(app, periode, app.anneeCourante);
-      if (cible != null && cible != app.semestreId) {
-        _semestreSuivi = cible;
-        await app.selectionnerSemestre(cible);
-      } else {
-        _semestreSuivi = app.semestreId;
-      }
+      // Tous les niveaux : on conserve le semestre/période en cours.
+      setState(() => _niveauId = null);
+      _semestreSuivi = app.semestreId;
     }
 
     if (!mounted) return;

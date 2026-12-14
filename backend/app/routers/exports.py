@@ -158,6 +158,7 @@ def _rapport_heures_export(
     semestre_numero: int | None,
     annee: str | None,
     parite: str | None,
+    niveau_id: int | None = None,
 ) -> dict:
     """Rapport d'heures calculé exactement comme la page « Heures »."""
     from ..routers.heures import rapport_heures
@@ -168,6 +169,7 @@ def _rapport_heures_export(
         enseignant_id=None,
         annee=annee,
         parite=parite,
+        niveau_id=niveau_id,
         db=db,
         utilisateur=utilisateur,
     )
@@ -189,6 +191,7 @@ def export_heures(
         semestre_numero=semestre_numero,
         annee=annee,
         parite=parite,
+        niveau_id=niveau_id,
     )
     libelle, nom = _description_export_heures(
         donnees,
@@ -360,26 +363,34 @@ def export_rapport_activites(
     seances_non_annulees = [s for s in seances if s.statut != "annulee"]
     enseignants_programmes = {s.enseignant_id for s in seances_non_annulees if s.enseignant_id}
 
-    # Enseignants par niveau
+    # Enseignants par niveau (libellé = niveau + code filière)
+    def _lib_niveau(niv: Niveau | None) -> str | None:
+        if not niv or not niv.nom:
+            return None
+        code = (getattr(niv, "filiere_code", "") or "").strip()
+        return f"{niv.nom} ({code})" if code else niv.nom
+
     enseignants_par_niveau_map: dict[str, set[int]] = {}
     for s in seances_non_annulees:
         if not s.enseignant_id:
             continue
-        niveaux = []
+        niveaux: list[str] = []
         for g in (s.groupes or []):
-            if g.niveau and g.niveau.nom:
-                if niveau_id is not None and g.niveau_id != niveau_id:
-                    continue
-                niveaux.append(g.niveau.nom)
+            if niveau_id is not None and g.niveau_id != niveau_id:
+                continue
+            lib = _lib_niveau(g.niveau)
+            if lib:
+                niveaux.append(lib)
         if not niveaux:
             for nid in (s.niveau_ids or []):
                 if niveau_id is not None and nid != niveau_id:
                     continue
                 n = db.get(Niveau, nid)
-                if n and n.nom:
-                    niveaux.append(n.nom)
-        for nom_niv in set(niveaux):
-            enseignants_par_niveau_map.setdefault(nom_niv, set()).add(s.enseignant_id)
+                lib = _lib_niveau(n)
+                if lib:
+                    niveaux.append(lib)
+        for lib_niv in set(niveaux):
+            enseignants_par_niveau_map.setdefault(lib_niv, set()).add(s.enseignant_id)
     enseignants_par_niveau = [
         {"niveau": nom, "nombre": len(ids)}
         for nom, ids in sorted(enseignants_par_niveau_map.items())
