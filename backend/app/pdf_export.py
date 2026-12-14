@@ -1058,11 +1058,18 @@ def generer_pdf_rapport_activites(rapport: dict) -> tuple[BytesIO, str]:
                 f"{float(x.get('effectuees') or 0):g} h",
                 f"{float(x.get('taux') or 0):g} %",
             ])
-        elements.append(_tableau_simple(
-            ["Code ECUE", "Intitulé ECUE", "Heures affectées", "Heures effectuées", "Progression"],
-            rows,
-            [2.2 * cm, 6.8 * cm, 2.3 * cm, 2.3 * cm, 2.4 * cm],
-        ))
+        entetes_prog = ["Code ECUE", "Intitulé ECUE", "Heures affectées", "Heures effectuées", "Progression"]
+        # Adapter les colonnes numériques au contenu (texte), le reste à l'intitulé.
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+        def _w(txt, bold=False):
+            return stringWidth(str(txt), "Helvetica-Bold" if bold else "Helvetica", 8) + 10
+        w_code = max(_w(entetes_prog[0], True), max((_w(r[0]) for r in rows), default=0))
+        w_aff = max(_w(entetes_prog[2], True), max((_w(r[2]) for r in rows), default=0))
+        w_eff = max(_w(entetes_prog[3], True), max((_w(r[3]) for r in rows), default=0))
+        w_prog = max(_w(entetes_prog[4], True), max((_w(r[4]) for r in rows), default=0))
+        total = 16.0 * cm
+        w_nom = max(4.0 * cm, total - (w_code + w_aff + w_eff + w_prog))
+        elements.append(_tableau_simple(entetes_prog, rows, [w_code, w_nom, w_aff, w_eff, w_prog]))
     else:
         elements.append(Paragraph("Aucune donnée de progression.", styles_local["normal"]))
 

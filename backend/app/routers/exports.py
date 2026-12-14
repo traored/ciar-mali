@@ -442,6 +442,10 @@ def export_rapport_activites(
             "planifiees": p, "effectuees": e,
             "taux": round((e / p * 100), 1) if p else 0.0,
         })
+    # filtre défensif niveau : ne garder que les ECUE des UE du niveau sélectionné
+    if niveau_id is not None:
+        codes_ecue_niveau = { (ecue.code or "") for ue in ues for ecue in ue.ecues }
+        progressions = [x for x in progressions if x["code"] in codes_ecue_niveau]
     progressions.sort(key=lambda x: (x["code"], x["nom"]))
 
     # Heures effectuées par mois
