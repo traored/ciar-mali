@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 from copy import deepcopy
 from datetime import datetime
 from io import BytesIO
@@ -11,7 +13,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text as sql_text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from ..database import get_db
 from ..models import (
@@ -36,6 +38,7 @@ from ..models import (
 from ..security import admin_ou_gestionnaire
 
 router = APIRouter(prefix="/api/documents-admin", tags=["documents-admin"])
+logger = logging.getLogger(__name__)
 
 MODELE_RAPPORT = (
     Path(__file__).resolve().parents[1]
@@ -280,7 +283,7 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
     niveaux_txt = ", ".join(sorted({n.nom for n in niveaux_scope if n.nom})) or "[Niveaux]"
 
     # séances / heures
-    q = db.query(Seance)
+    q = db.query(Seance).options(joinedload(Seance.creneau))
     if sem_ids:
         q = q.filter(Seance.semestre_id.in_(sem_ids))
     seances = q.all()
@@ -370,8 +373,10 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
         r_list = [s for s in realisees if (s.type_seance or "").upper() == t]
         par_type[t] = {"prevues": round(heures(p_list), 1), "realisees": round(heures(r_list), 1)}
 
-    # évaluations
-    eval_q = db.query(Evaluation)
+    # évaluations — charger ECUE/UE avec elles pour éviter un N+1 sur base distante
+    eval_q = db.query(Evaluation).options(
+        joinedload(Evaluation.ecue).joinedload(ECUE.ue)
+    )
     if sem_ids:
         eval_q = eval_q.filter(Evaluation.semestre_id.in_(sem_ids))
     evaluations = eval_q.all()
@@ -1026,12 +1031,28 @@ def generer_rapport_pedagogique(
     _: object = Depends(admin_ou_gestionnaire),
 ):
     annee = str(payload.get("annee") or "")
+    debut = time.monotonic()
     # sauvegarde automatique des paramètres saisis
     try:
         _sauver_parametres(db, payload, annee)
     except Exception:
         db.rollback()
-    tampon, nom = generer_rapport_docx(db, payload)
+    try:
+        tampon, nom = generer_rapport_docx(db, payload)
+    except Exception:
+        logger.exception(
+            "Echec generation rapport pedagogique (annee=%s, %0.2fs)",
+            annee,
+            time.monotonic() - debut,
+        )
+        raise
+    logger.info(
+        "Rapport pedagogique genere en %.2fs (annee=%s, semestre=%s, niveaux=%s)",
+        time.monotonic() - debut,
+        annee,
+        payload.get("semestre_filtre") or "tous",
+        payload.get("niveau_ids") or [],
+    )
     contenu = tampon.getvalue()
     tampon.close()
     return Response(

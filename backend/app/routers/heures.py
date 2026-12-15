@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..database import get_db
 from ..models import (
@@ -18,6 +18,7 @@ from ..models import (
     Enseignant,
     Seance,
     Semestre,
+    UE,
     Utilisateur,
     heures_supplementaires_pour,
 )
@@ -410,6 +411,30 @@ def _niveau_ids_affectation(affectation: Affectation) -> list[int]:
     return list(ue.niveau_ids) if ue else []
 
 
+def _options_affectations_heures():
+    """Relations nécessaires aux affectations lors du calcul des heures.
+
+    Sans ces chargements, chaque accès à ``ecue``, ``ue``, ``groupe`` ou
+    ``semestre`` déclenche une requête SQL supplémentaire (N+1). Sur une base
+    distante, ce sont ces allers-retours qui font dépasser le délai d'export.
+    """
+    return (
+        joinedload(Affectation.ecue).joinedload(ECUE.ue).selectinload(UE.niveaux),
+        joinedload(Affectation.semestre),
+        joinedload(Affectation.groupe),
+    )
+
+
+def _options_seances_heures():
+    """Relations nécessaires aux séances lors du calcul des heures."""
+    return (
+        joinedload(Seance.ecue).joinedload(ECUE.ue).selectinload(UE.niveaux),
+        joinedload(Seance.creneau),
+        joinedload(Seance.enseignant).joinedload(Enseignant.departement),
+        # ``Seance.groupes`` est déjà configuré en ``lazy="selectin"``.
+    )
+
+
 def charger_source_heures(
     db: Session, semestres_cibles: list[Semestre]
 ) -> dict:
@@ -422,16 +447,13 @@ def charger_source_heures(
     ids_semestres = [s.id for s in semestres_cibles]
     affectations = (
         db.query(Affectation)
-        .options(
-            joinedload(Affectation.ecue).joinedload(ECUE.ue),
-            joinedload(Affectation.semestre),
-            joinedload(Affectation.groupe),
-        )
+        .options(*_options_affectations_heures())
         .filter(Affectation.semestre_id.in_(ids_semestres))
         .all()
     )
     seances = (
         db.query(Seance)
+        .options(*_options_seances_heures())
         .filter(Seance.semestre_id.in_(ids_semestres), Seance.statut != "annulee")
         .all()
     )
@@ -439,6 +461,7 @@ def charger_source_heures(
     ids_enseignants.update(a.enseignant_id for a in affectations)
     enseignants = (
         db.query(Enseignant)
+        .options(joinedload(Enseignant.departement))
         .filter(Enseignant.id.in_(ids_enseignants))
         .order_by(Enseignant.nom, Enseignant.prenom)
         .all()
@@ -475,11 +498,7 @@ def lignes_heures(
     if _source is None:
         requete_affectations = (
             db.query(Affectation)
-            .options(
-                joinedload(Affectation.ecue).joinedload(ECUE.ue),
-                joinedload(Affectation.semestre),
-                joinedload(Affectation.groupe),
-            )
+            .options(*_options_affectations_heures())
             .filter(Affectation.semestre_id.in_(ids_semestres))
         )
         if enseignant_id:
@@ -488,7 +507,7 @@ def lignes_heures(
             )
         affectations = requete_affectations.all()
 
-        requete = db.query(Seance).filter(
+        requete = db.query(Seance).options(*_options_seances_heures()).filter(
             Seance.semestre_id.in_(ids_semestres), Seance.statut != "annulee"
         )
         if enseignant_id:
@@ -501,6 +520,7 @@ def lignes_heures(
             ids_enseignants.add(enseignant_id)
         enseignants = (
             db.query(Enseignant)
+            .options(joinedload(Enseignant.departement))
             .filter(Enseignant.id.in_(ids_enseignants))
             .order_by(Enseignant.nom, Enseignant.prenom)
             .all()
