@@ -111,6 +111,7 @@ def initialiser_base():
     _creer_tables_notifications(etat)
     _migrer_colonnes_notifications(etat)
     _creer_tables_surveillances(etat)
+    _creer_tables_diplomes(etat)
     db = SessionLocal()
     try:
         presence = _presence_donnees(db)
@@ -416,6 +417,19 @@ def _creer_tables_surveillances(etat: dict):
     if manquantes:
         Base.metadata.create_all(bind=engine, tables=manquantes, checkfirst=True)
     _migrer_colonnes_surveillances(etat)
+
+
+def _creer_tables_diplomes(etat: dict):
+    """Crée la table des diplômes importés sur une base déjà initialisée."""
+    from .models import DiplomeDelivre
+
+    manquantes = [
+        modele.__table__
+        for modele in (DiplomeDelivre,)
+        if modele.__tablename__ not in etat["tables"]
+    ]
+    if manquantes:
+        Base.metadata.create_all(bind=engine, tables=manquantes, checkfirst=True)
 
 
 def _migrer_colonnes_surveillances(etat: dict):
