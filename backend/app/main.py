@@ -102,7 +102,11 @@ async def erreur_interne(request: Request, exc: Exception):
 
 @app.get("/api/sante", tags=["systÃ¨me"])
 def sante():
-    return {"statut": "ok", "application": "Gestion des emplois du temps universitaires"}
+    return {
+        "statut": "ok",
+        "application": "Gestion des emplois du temps universitaires",
+        "version": "2026-12-15-n1fix",
+    }
 
 
 if BUILD_WEB.exists():
