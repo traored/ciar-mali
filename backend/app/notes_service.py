@@ -1550,7 +1550,14 @@ def statistiques_semestre(
         ]
     realigner_resultats_verrouilles(db, resultats)
 
-    evaluations = db.query(Evaluation).filter(Evaluation.semestre_id == semestre_id).all()
+    evaluations = (
+        db.query(Evaluation)
+        .filter(
+            Evaluation.semestre_id == semestre_id,
+            Evaluation.session == session,
+        )
+        .all()
+    )
     if filtre_ecues is not None:
         evaluations = [e for e in evaluations if e.ecue_id in filtre_ecues]
     ids_evaluations = {e.id for e in evaluations}
