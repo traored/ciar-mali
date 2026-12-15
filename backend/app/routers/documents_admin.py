@@ -8,7 +8,7 @@ from io import BytesIO
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
@@ -327,37 +327,35 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
 
     # Totaux heures affectées / effectuées : source canonique (affectations + séances),
     # filtrée par semestres sélectionnés + niveaux sélectionnés + année.
+    # Les données sont chargées UNE seule fois puis réutilisées pour chaque niveau,
+    # au lieu de relancer les mêmes requêtes SQL pour chaque niveau.
     try:
-        from .heures import lignes_heures
-        lignes_h = []
-        for nid in (niveau_ids or [None]):
-            lignes_h.extend(lignes_heures(db, semestres, niveau_id=nid))
-        # dédoublonner (un enseignant peut apparaître si plusieurs niveaux)
-        vus_h = set()
-        h_prevues = 0.0
-        h_realisees = 0.0
-        for l in lignes_h:
-            cle = l.get("enseignant_id") or (l.get("nom"), l.get("prenom"))
-            # si pas de filtre niveau, lignes_heures déjà global -> pas de doublon
-            if niveau_ids:
-                # agréger par enseignant+ecue pour éviter doublons multi-niveaux
-                pass
-            # on somme via lignes uniques par enseignant quand pas de niveau_ids
+        from .heures import charger_source_heures, lignes_heures
+        source_h = charger_source_heures(db, semestres)
+        lignes_h = lignes_heures(db, semestres, _source=source_h)
+        niveaux_exec = niveaux_scope if niveau_ids else niveaux
+        lignes_par_niveau = {
+            niv.id: lignes_heures(db, semestres, niveau_id=niv.id, _source=source_h)
+            for niv in niveaux_exec
+            if niv and niv.id
+        }
         if not niveau_ids:
             h_prevues = round(sum(float(l.get("planifiees") or 0) for l in lignes_h), 1)
             h_realisees = round(sum(float(l.get("effectuees") or 0) for l in lignes_h), 1)
         else:
-            # par niveau: sommer les ecues (uniques par code+enseignant) pour éviter double comptage
             seen = set()
-            for l in lignes_h:
-                ens = l.get("enseignant_id")
-                for ec in (l.get("ecues") or []):
-                    key = (ens, ec.get("code"), ec.get("nom"))
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    h_prevues += float(ec.get("planifiees") or 0)
-                    h_realisees += float(ec.get("effectuees") or 0)
+            h_prevues = 0.0
+            h_realisees = 0.0
+            for nid in niveau_ids:
+                for l in lignes_par_niveau.get(nid, []):
+                    ens = l.get("enseignant_id")
+                    for ec in (l.get("ecues") or []):
+                        key = (ens, ec.get("code"), ec.get("nom"))
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        h_prevues += float(ec.get("planifiees") or 0)
+                        h_realisees += float(ec.get("effectuees") or 0)
             h_prevues = round(h_prevues, 1)
             h_realisees = round(h_realisees, 1)
     except Exception:
@@ -491,21 +489,17 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
     taux_global = round((total_admis / total_ins * 100), 1) if total_ins else 0.0
 
     # exécution par niveau (heures affectées / effectuées) — source canonique
+    # Lignes déjà calculées plus haut à partir d'une source de données unique.
     lignes_exec = []
     try:
-        from .heures import lignes_heures as _lignes_heures_niv
         niveaux_exec = niveaux_scope if niveau_ids else niveaux
         for niv in niveaux_exec:
             if not niv or not niv.id:
                 continue
-            lignes_n = _lignes_heures_niv(db, semestres, niveau_id=niv.id)
-            if not lignes_n:
-                continue
-            # dédoublonner par enseignant+ECUE
             seen = set()
             p_val = 0.0
             r_val = 0.0
-            for l in lignes_n:
+            for l in lignes_par_niveau.get(niv.id, []):
                 ens = l.get("enseignant_id")
                 for ec in (l.get("ecues") or []):
                     key = (ens, ec.get("code"), ec.get("nom"))
@@ -514,7 +508,8 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
                     seen.add(key)
                     p_val += float(ec.get("planifiees") or 0)
                     r_val += float(ec.get("effectuees") or 0)
-            p_val = round(p_val, 1); r_val = round(r_val, 1)
+            p_val = round(p_val, 1)
+            r_val = round(r_val, 1)
             if p_val == 0 and r_val == 0:
                 continue
             taux = round((r_val / p_val * 100), 1) if p_val else 0.0
@@ -1006,8 +1001,9 @@ def lire_parametres_rapport(
     payload["niveau_ids"] = niveau_ids
     if annee:
         payload["annee"] = annee
-    # expose aussi un aperçu des stats auto
-    payload["apercu_stats"] = _calcul_stats(db, annee_eff, semestre_filtre=semestre or "tous", niveau_ids=niveau_ids)
+    # L'aperçu des stats auto est coûteux (heures par niveau, surveillances...).
+    # On ne le calcule plus à l'ouverture du formulaire : il est calculé uniquement
+    # lors de la génération du DOCX.
     return payload
 
 
@@ -1036,8 +1032,10 @@ def generer_rapport_pedagogique(
     except Exception:
         db.rollback()
     tampon, nom = generer_rapport_docx(db, payload)
-    return StreamingResponse(
-        tampon,
+    contenu = tampon.getvalue()
+    tampon.close()
+    return Response(
+        content=contenu,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f'attachment; filename="{nom}"'},
     )

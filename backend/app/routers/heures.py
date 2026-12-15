@@ -410,23 +410,17 @@ def _niveau_ids_affectation(affectation: Affectation) -> list[int]:
     return list(ue.niveau_ids) if ue else []
 
 
-def lignes_heures(
-    db: Session,
-    semestres_cibles: list[Semestre],
-    *,
-    enseignant_id: Optional[int] = None,
-    niveau_id: Optional[int] = None,
-) -> list[dict]:
-    """Lignes du rapport d'heures, une par enseignant.
+def charger_source_heures(
+    db: Session, semestres_cibles: list[Semestre]
+) -> dict:
+    """Charge une seule fois les données nécessaires à ``lignes_heures``.
 
-    Les heures planifiées viennent des volumes déclarés par les affectations
-    (source de vérité, même sans séance générée) ; les heures effectuées des
-    séances marquées « effectuée ». C'est le calcul partagé par l'API, les
-    exports PDF/CSV et le tableau de bord, afin que tous affichent les mêmes
-    volumes. ``niveau_id`` restreint le calcul aux niveaux concernés.
+    Utilisé lorsque plusieurs appels sont nécessaires (ex. rapport
+    pédagogique : un calcul global puis un calcul par niveau) afin d'éviter
+    de répéter les mêmes requêtes SQL pour chaque niveau.
     """
     ids_semestres = [s.id for s in semestres_cibles]
-    requete_affectations = (
+    affectations = (
         db.query(Affectation)
         .options(
             joinedload(Affectation.ecue).joinedload(ECUE.ue),
@@ -434,30 +428,15 @@ def lignes_heures(
             joinedload(Affectation.groupe),
         )
         .filter(Affectation.semestre_id.in_(ids_semestres))
+        .all()
     )
-    if enseignant_id:
-        requete_affectations = requete_affectations.filter(
-            Affectation.enseignant_id == enseignant_id
-        )
-    affectations = requete_affectations.all()
-    if niveau_id is not None:
-        affectations = [
-            a for a in affectations if niveau_id in _niveau_ids_affectation(a)
-        ]
-
-    requete = db.query(Seance).filter(
-        Seance.semestre_id.in_(ids_semestres), Seance.statut != "annulee"
+    seances = (
+        db.query(Seance)
+        .filter(Seance.semestre_id.in_(ids_semestres), Seance.statut != "annulee")
+        .all()
     )
-    if enseignant_id:
-        requete = requete.filter(Seance.enseignant_id == enseignant_id)
-    seances = requete.all()
-    if niveau_id is not None:
-        seances = [s for s in seances if niveau_id in s.niveau_ids]
-
     ids_enseignants = {s.enseignant_id for s in seances}
     ids_enseignants.update(a.enseignant_id for a in affectations)
-    if enseignant_id:
-        ids_enseignants.add(enseignant_id)
     enseignants = (
         db.query(Enseignant)
         .filter(Enseignant.id.in_(ids_enseignants))
@@ -466,6 +445,82 @@ def lignes_heures(
         if ids_enseignants
         else []
     )
+    return {
+        "affectations": affectations,
+        "seances": seances,
+        "enseignants": enseignants,
+    }
+
+
+def lignes_heures(
+    db: Session,
+    semestres_cibles: list[Semestre],
+    *,
+    enseignant_id: Optional[int] = None,
+    niveau_id: Optional[int] = None,
+    _source: Optional[dict] = None,
+) -> list[dict]:
+    """Lignes du rapport d'heures, une par enseignant.
+
+    Les heures planifiées viennent des volumes déclarés par les affectations
+    (source de vérité, même sans séance générée) ; les heures effectuées des
+    séances marquées « effectuée ». C'est le calcul partagé par l'API, les
+    exports PDF/CSV et le tableau de bord, afin que tous affichent les mêmes
+    volumes. ``niveau_id`` restreint le calcul aux niveaux concernés.
+
+    ``_source`` permet de réutiliser des données déjà chargées via
+    :func:`charger_source_heures` (plusieurs appels pour le même rapport).
+    """
+    ids_semestres = [s.id for s in semestres_cibles]
+    if _source is None:
+        requete_affectations = (
+            db.query(Affectation)
+            .options(
+                joinedload(Affectation.ecue).joinedload(ECUE.ue),
+                joinedload(Affectation.semestre),
+                joinedload(Affectation.groupe),
+            )
+            .filter(Affectation.semestre_id.in_(ids_semestres))
+        )
+        if enseignant_id:
+            requete_affectations = requete_affectations.filter(
+                Affectation.enseignant_id == enseignant_id
+            )
+        affectations = requete_affectations.all()
+
+        requete = db.query(Seance).filter(
+            Seance.semestre_id.in_(ids_semestres), Seance.statut != "annulee"
+        )
+        if enseignant_id:
+            requete = requete.filter(Seance.enseignant_id == enseignant_id)
+        seances = requete.all()
+
+        ids_enseignants = {s.enseignant_id for s in seances}
+        ids_enseignants.update(a.enseignant_id for a in affectations)
+        if enseignant_id:
+            ids_enseignants.add(enseignant_id)
+        enseignants = (
+            db.query(Enseignant)
+            .filter(Enseignant.id.in_(ids_enseignants))
+            .order_by(Enseignant.nom, Enseignant.prenom)
+            .all()
+            if ids_enseignants
+            else []
+        )
+    else:
+        affectations = list(_source["affectations"])
+        seances = list(_source["seances"])
+        enseignants = list(_source["enseignants"])
+        if enseignant_id:
+            affectations = [a for a in affectations if a.enseignant_id == enseignant_id]
+            seances = [s for s in seances if s.enseignant_id == enseignant_id]
+            enseignants = [e for e in enseignants if e.id == enseignant_id]
+
+    if niveau_id is not None:
+        affectations = [
+            a for a in affectations if niveau_id in _niveau_ids_affectation(a)
+        ]
+        seances = [s for s in seances if niveau_id in s.niveau_ids]
 
     par_enseignant: dict[int, list[Seance]] = {}
     for seance in seances:
