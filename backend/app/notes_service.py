@@ -1567,12 +1567,50 @@ def statistiques_semestre(
         else 0
     )
     inscriptions = inscriptions_du_semestre(db, semestre_id, niveau_id)
+
+    def _eligible_session2_ecue(ecue, candidats):
+        # Même règle que la saisie notes : échec ECUE en S1 + UE non validée.
+        if not ecue or not ecue.ue:
+            return []
+        ue = ecue.ue
+        semestre = ue.semestre
+        eligibles_ecue = []
+        for inscription in candidats:
+            if semestre is not None and inscription.annee and inscription.annee != semestre.annee:
+                continue
+            a_des_notes = (
+                db.query(Note.id)
+                .join(Evaluation, Note.evaluation_id == Evaluation.id)
+                .filter(
+                    Note.inscription_id == inscription.id,
+                    Evaluation.ecue_id == ecue.id,
+                    Evaluation.session == 1,
+                )
+                .first()
+            )
+            if a_des_notes is None:
+                continue
+            calcul = moyenne_ecue(db, inscription.id, ecue.id, ue.semestre_id, 1)
+            moyenne_session1 = calcul["moyenne"]
+            if moyenne_session1 is not None and moyenne_session1 >= 10:
+                continue
+            resultat = resultat_inscription(db, inscription, ue.semestre_id, 1)
+            detail_ue = next(
+                (detail for detail in resultat["ues"] if detail["ue_id"] == ue.id), None
+            )
+            if detail_ue is None or detail_ue["statut"] == "Validée":
+                continue
+            eligibles_ecue.append(inscription)
+        return eligibles_ecue
+
     effectifs_par_niveau = {}
     for inscription in inscriptions:
         effectifs_par_niveau[inscription.niveau_id] = (
             effectifs_par_niveau.get(inscription.niveau_id, 0) + 1
         )
     attendues = 0
+    eligibles_session2_ids = set()
+    cache_eligibles_ecue = {}
     for evaluation in evaluations:
         ecue = evaluation.ecue
         if ecue is None or ecue.ue is None:
@@ -1580,7 +1618,36 @@ def statistiques_semestre(
         ids_niveaux_ue = ecue.ue.niveau_ids
         if niveau_id is not None and niveau_id not in ids_niveaux_ue:
             continue
-        attendues += sum(effectifs_par_niveau.get(nid, 0) for nid in ids_niveaux_ue)
+        if session == 2:
+            if ecue.id not in cache_eligibles_ecue:
+                # candidats = inscriptions des niveaux de l'UE (périmètre semestre)
+                candidats = [
+                    ins for ins in inscriptions
+                    if ins.niveau_id in ids_niveaux_ue
+                ]
+                cache_eligibles_ecue[ecue.id] = _eligible_session2_ecue(ecue, candidats)
+            eligibles = cache_eligibles_ecue[ecue.id]
+            attendues += len(eligibles)
+            eligibles_session2_ids.update(ins.id for ins in eligibles)
+        else:
+            attendues += sum(effectifs_par_niveau.get(nid, 0) for nid in ids_niveaux_ue)
+
+    # Session 2 : l'effectif total ne compte que les étudiants concernés par le rattrapage
+    if session == 2:
+        inscriptions = [ins for ins in inscriptions if ins.id in eligibles_session2_ids]
+        resultats = [r for r in resultats if r.inscription_id in eligibles_session2_ids]
+        # notes saisies limitées aux étudiants éligibles
+        if ids_evaluations and eligibles_session2_ids:
+            notes_saisies = (
+                db.query(Note)
+                .filter(
+                    Note.evaluation_id.in_(ids_evaluations),
+                    Note.inscription_id.in_(eligibles_session2_ids),
+                )
+                .count()
+            )
+        elif ids_evaluations:
+            notes_saisies = 0
 
     # Le taux de réussite ne doit compter que les résultats réellement
     # évalués : un étudiant encore « En attente » n'est ni admis ni ajourné.
