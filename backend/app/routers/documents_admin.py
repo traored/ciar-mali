@@ -715,7 +715,15 @@ def generer_rapport_docx(db: Session, payload: dict) -> tuple[BytesIO, str]:
     annee = str(payload.get("annee") or "").strip()
     semestre_filtre = str(payload.get("semestre_filtre") or payload.get("semestre") or "tous").strip() or "tous"
     niveau_ids = _normaliser_niveau_ids(payload.get("niveau_ids") or payload.get("niveaux_ids") or [])
+    debut_stats = time.monotonic()
     stats = _calcul_stats(db, annee, semestre_filtre=semestre_filtre, niveau_ids=niveau_ids)
+    logger.warning(
+        "Rapport pedagogique: statistiques calculees en %.2fs (annee=%s, semestre=%s, niveaux=%s)",
+        time.monotonic() - debut_stats,
+        annee,
+        semestre_filtre,
+        niveau_ids,
+    )
     p = _defaut_parametres()
     p.update(payload or {})
 
@@ -1032,11 +1040,20 @@ def generer_rapport_pedagogique(
 ):
     annee = str(payload.get("annee") or "")
     debut = time.monotonic()
+    logger.warning(
+        "Rapport pedagogique: requete recue (annee=%s, semestre=%s, niveaux=%s)",
+        annee,
+        payload.get("semestre_filtre") or "tous",
+        payload.get("niveau_ids") or [],
+    )
     # sauvegarde automatique des paramètres saisis
     try:
         _sauver_parametres(db, payload, annee)
     except Exception:
+        logger.exception("Rapport pedagogique: echec sauvegarde parametres")
         db.rollback()
+    apres_params = time.monotonic()
+    logger.warning("Rapport pedagogique: parametres sauvés en %.2fs", apres_params - debut)
     try:
         tampon, nom = generer_rapport_docx(db, payload)
     except Exception:
@@ -1046,9 +1063,11 @@ def generer_rapport_pedagogique(
             time.monotonic() - debut,
         )
         raise
-    logger.info(
-        "Rapport pedagogique genere en %.2fs (annee=%s, semestre=%s, niveaux=%s)",
+    logger.warning(
+        "Rapport pedagogique genere en %.2fs (parametres %.2fs + docx %.2fs) (annee=%s, semestre=%s, niveaux=%s)",
         time.monotonic() - debut,
+        apres_params - debut,
+        time.monotonic() - apres_params,
         annee,
         payload.get("semestre_filtre") or "tous",
         payload.get("niveau_ids") or [],
