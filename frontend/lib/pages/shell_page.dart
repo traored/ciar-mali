@@ -13,6 +13,7 @@ import 'import_page.dart';
 import 'mes_cours_page.dart';
 import 'mes_heures_page.dart';
 import 'messages_page.dart';
+import 'notes/fiche_emargement_page.dart';
 import 'notes/notes_absences_page.dart';
 import 'notes/notes_seances_annulees_page.dart';
 import 'notes/notes_deliberations_page.dart';
@@ -281,6 +282,13 @@ const _destinations = <_Destination>[
     roles: ['admin', 'gestionnaire', 'superviseur'],
   ),
   _Destination(
+    cle: 'fiche-emargement',
+    libelle: 'Fiche Emargement',
+    icone: Icons.fact_check_outlined,
+    section: 'Examens',
+    roles: ['admin', 'gestionnaire', 'superviseur'],
+  ),
+  _Destination(
     cle: 'messages',
     libelle: 'Messages',
     icone: Icons.mark_email_unread_outlined,
@@ -384,6 +392,8 @@ class _ShellPageState extends State<ShellPage> {
         return const NotesPassagesPage();
       case 'surveillances':
         return const SurveillancesPage();
+      case 'fiche-emargement':
+        return const FicheEmargementPage();
       case 'messages':
         return const MessagesPage();
       case 'structure':
