@@ -42,6 +42,7 @@ from ..models import (
 )
 from ..notes_service import (
     MODES_SESSION2,
+    _prefixe_et_numero_semestre,
     calculer_et_enregistrer,
     filtrer_inscriptions_niveau_courant,
     calculer_semestre,
@@ -4452,17 +4453,23 @@ def detail_seances_annulees(
 
 # ============================================ Statistiques par enseignant (export)
 
+def _numero_semestre_stats(semestre: Semestre) -> int:
+    """Numéro du semestre, déduit du nom (le modèle n'a pas de colonne numero)."""
+    decompose = _prefixe_et_numero_semestre(semestre.nom)
+    return decompose[1] if decompose else 0
+
+
 def _semestres_stats_notes(db: Session, annee: str, semestre_id: int | None, parite: str):
     requete = db.query(Semestre)
     if annee:
         requete = requete.filter(Semestre.annee == annee)
-    semestres = requete.order_by(Semestre.numero, Semestre.id).all()
+    semestres = requete.order_by(Semestre.date_debut, Semestre.id).all()
     if semestre_id is not None:
         semestres = [s for s in semestres if s.id == semestre_id]
     elif parite == "impairs":
-        semestres = [s for s in semestres if (s.numero or 0) % 2 == 1]
+        semestres = [s for s in semestres if _numero_semestre_stats(s) % 2 == 1]
     elif parite == "pairs":
-        semestres = [s for s in semestres if (s.numero or 0) % 2 == 0]
+        semestres = [s for s in semestres if _numero_semestre_stats(s) % 2 == 0]
     return semestres
 
 
@@ -4475,7 +4482,7 @@ def _stats_enseignants_notes(
 ) -> list[dict]:
     semestres = _semestres_stats_notes(db, annee, semestre_id, parite)
     lignes: list[dict] = []
-    cache_inscrits: dict[tuple[int, int], int] = {}
+    cache_inscrits: dict[tuple[int, int], set[int]] = {}
     for semestre in semestres:
         affectations = (
             db.query(Affectation)
@@ -4511,8 +4518,11 @@ def _stats_enseignants_notes(
             for ecue in ecues:
                 cle = (ecue.id, session)
                 if cle not in cache_inscrits:
-                    cache_inscrits[cle] = len(_inscriptions_ecue(db, ecue, session, False))
-                total_inscrits += cache_inscrits[cle]
+                    cache_inscrits[cle] = {
+                        ins.id for ins in _inscriptions_ecue(db, ecue, session, False)
+                    }
+                ids_inscriptions = cache_inscrits[cle]
+                total_inscrits += len(ids_inscriptions)
                 eval_ids = [
                     row[0]
                     for row in db.query(Evaluation.id)
@@ -4523,10 +4533,13 @@ def _stats_enseignants_notes(
                     )
                     .all()
                 ]
-                if eval_ids:
+                if eval_ids and ids_inscriptions:
                     total_notes += (
                         db.query(Note)
-                        .filter(Note.evaluation_id.in_(eval_ids))
+                        .filter(
+                            Note.evaluation_id.in_(eval_ids),
+                            Note.inscription_id.in_(ids_inscriptions),
+                        )
                         .count()
                     )
             lignes.append(

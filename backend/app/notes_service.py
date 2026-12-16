@@ -1586,6 +1586,7 @@ def statistiques_semestre(
     donnees: DonneesCalcul | None = None,
 ) -> dict:
     """Statistiques du semestre, éventuellement restreintes aux ECUE d'un enseignant."""
+    semestre = db.get(Semestre, semestre_id)
     filtre_ecues = set(ecue_ids) if ecue_ids is not None else None
 
     def ecue_autorisee(ecue) -> bool:
@@ -1604,6 +1605,13 @@ def statistiques_semestre(
         )
         .all()
     )
+    # Les résultats peuvent rester en base après un changement d'année : on ne
+    # garde que ceux de l'année du semestre, sinon le tableau de bord additionne
+    # d'anciens étudiants (ex. 40 results 2025-2026 + 35 results 2026-2027).
+    if semestre and semestre.annee:
+        resultats = [
+            r for r in resultats if r.inscription and r.inscription.annee == semestre.annee
+        ]
     if niveau_id is not None:
         resultats = [
             r for r in resultats if r.inscription and r.inscription.niveau_id == niveau_id
@@ -1628,12 +1636,22 @@ def statistiques_semestre(
     if filtre_ecues is not None:
         evaluations = [e for e in evaluations if e.ecue_id in filtre_ecues]
     ids_evaluations = {e.id for e in evaluations}
+    inscriptions = inscriptions_du_semestre(db, semestre_id, niveau_id)
+    ids_inscriptions = {i.id for i in inscriptions}
+    # Les notes d'anciennes années pointent parfois vers la même évaluation :
+    # elles ne doivent pas gonfler le taux de saisie du semestre affiché.
     notes_saisies = (
-        db.query(Note).filter(Note.evaluation_id.in_(ids_evaluations)).count()
-        if ids_evaluations
+        db.query(Note)
+        .filter(
+            Note.evaluation_id.in_(ids_evaluations),
+            Note.inscription_id.in_(ids_inscriptions),
+        )
+        .count()
+        if ids_evaluations and ids_inscriptions
         else 0
     )
-    inscriptions = inscriptions_du_semestre(db, semestre_id, niveau_id)
+    # Garde les résultats strictement alignés sur les inscriptions retenues.
+    resultats = [r for r in resultats if r.inscription_id in ids_inscriptions]
 
     donnees_calcul = donnees
     if session == 2 and donnees_calcul is None and inscriptions:
