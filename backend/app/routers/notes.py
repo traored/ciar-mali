@@ -21,7 +21,6 @@ from ..models import (
     ECUE,
     Affectation,
     DiplomeDelivre,
-    Parametre,
     Enseignant,
     Etudiant,
     Evaluation,
@@ -4880,26 +4879,6 @@ def _lignes_emargement(
     return lignes, contexte
 
 
-def _parametres_rapport_emargement(db: Session, annee: str) -> dict:
-    """Paramètres d'en-tête des rapports, identiques aux relevés/attestations."""
-    valeurs = {
-        "etablissement": "Centre d'Intelligence Artificielle et de Robotique du Mali (CIAR-Mali)",
-        "structure": "Département de la Formation",
-    }
-    param = db.get(Parametre, "rapport_pedagogique_parametres")
-    if param and param.valeur:
-        try:
-            brut = json.loads(param.valeur)
-            if isinstance(brut, dict):
-                if annee and isinstance(brut.get("par_annee"), dict):
-                    valeurs.update(brut["par_annee"].get(annee, {}))
-                else:
-                    valeurs.update({k: v for k, v in brut.items() if k != "par_annee"})
-        except Exception:
-            pass
-    return valeurs
-
-
 def _filtre_emargement_texte(contexte: dict) -> str:
     parts = []
     if contexte.get("annee"):
@@ -5023,11 +5002,10 @@ def exporter_fiche_emargement_pdf(
     sous = "Session " + str(session)
     if contexte.get("annee"):
         sous = f"Année universitaire {contexte['annee']} — {sous}"
-    RapportParams = _parametres_rapport_emargement(db, contexte.get("annee") or "")
-    etablissement = RapportParams.get(
-        "etablissement", "Centre d'Intelligence Artificielle et de Robotique du Mali (CIAR-Mali)"
-    )
-    departement = RapportParams.get("structure", "Département de la Formation")
+    # En-tête institutionnel fixe : identique en session 1 et en session 2,
+    # indépendamment des paramètres annuels des rapports pédagogiques.
+    etablissement = "Centre d'Intelligence Artificielle et de Robotique du Mali (CIAR-Mali)"
+    departement = "Département de la Formation"
     tampon = generer_pdf_fiche_emargement(
         etudiants=lignes,
         etablissement=etablissement,
