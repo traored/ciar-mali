@@ -1813,9 +1813,10 @@ def generer_pdf_rapport_pedagogique(
 
         # Résultats par niveau (les chiffres viennent des mêmes statistiques
         # que le tableau de bord, avec le filtre session 2 éligible uniquement).
-        lignes_niv = [[cellule_entete(x) for x in ["Niveau", "Effectif", "Évalués", "Admis", "En attente", "Taux réussite", "Moyenne", "Crédits moy."]]]
+        lignes_niv = [[cellule_entete(x) for x in ["Filière", "Niveau", "Effectif", "Évalués", "Admis", "En attente", "Taux réussite", "Moyenne", "Crédits moy."]]]
         for g in stats.get("par_niveau") or []:
             lignes_niv.append([
+                cellule(g.get("filiere", "") or "—"),
                 cellule(g.get("niveau", "")), cellule(g.get("effectif", 0), centre=True),
                 cellule(g.get("evalues", 0), centre=True), cellule(g.get("admis", 0), centre=True),
                 cellule(g.get("en_attente", 0), centre=True),
@@ -1824,11 +1825,11 @@ def generer_pdf_rapport_pedagogique(
                 cellule(_nombre(g.get("credits_moyens", 0)), centre=True),
             ])
         if len(lignes_niv) == 1:
-            lignes_niv.append([cellule("Aucune donnée")] + [cellule("—", centre=True)] * 7)
+            lignes_niv.append([cellule("Aucune donnée")] + [cellule("—", centre=True)] * 8)
         elements.append(
             Paragraph(f"Résultats par niveau — Session {session}", styles["RapportPetit"])
         )
-        elements.append(style_tableau(lignes_niv, [5.6*cm, 1.5*cm, 1.5*cm, 1.4*cm, 1.8*cm, 2.0*cm, 2.1*cm, 2.1*cm]))
+        elements.append(style_tableau(lignes_niv, [2.2*cm, 4.0*cm, 1.3*cm, 1.3*cm, 1.3*cm, 1.6*cm, 1.8*cm, 1.9*cm, 1.8*cm]))
         elements.append(Spacer(1, 4))
 
         # UE

@@ -376,6 +376,7 @@ class _NotesStatistiquesPageState extends State<NotesStatistiquesPage> {
                         horizontalMargin: 18,
                         showCheckboxColumn: false,
                         columns: const [
+                          DataColumn(label: Text('FILIÈRE')),
                           DataColumn(label: Text('NIVEAU')),
                           DataColumn(label: Text('EFFECTIF'), numeric: true),
                           DataColumn(label: Text('ÉVALUÉS'), numeric: true),
@@ -389,6 +390,7 @@ class _NotesStatistiquesPageState extends State<NotesStatistiquesPage> {
                           for (final niveau in parNiveau)
                             DataRow(
                               cells: [
+                                DataCell(Text('${niveau['filiere'] ?? '—'}')),
                                 DataCell(Text('${niveau['niveau'] ?? '—'}')),
                                 DataCell(Text('${niveau['effectif'] ?? 0}')),
                                 DataCell(Text('${niveau['evalues'] ?? 0}')),

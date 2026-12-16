@@ -1722,18 +1722,20 @@ def statistiques_semestre(
         except ValueError:
             details_par_resultat[resultat.id] = {}
 
-    # Résultats par niveau pour la session affichée ? ces indicateurs sont
+    # Résultats par niveau pour la session affichée : ces indicateurs sont
     # calculés ici pour rester cohérents avec le filtre session 2 (étudiants
     # éligibles uniquement) et avec les cartes du tableau de bord.
     groupes_niveau = {}
     for resultat in resultats:
         niveau = resultat.inscription.niveau if resultat.inscription else None
+        filiere = niveau.filiere if niveau and getattr(niveau, "filiere", None) else None
         cle = niveau.id if niveau else 0
         groupe = groupes_niveau.setdefault(
             cle,
             {
                 "niveau_id": niveau.id if niveau else None,
                 "niveau": niveau.nom if niveau else "Niveau non renseigné",
+                "filiere": (filiere.code or filiere.nom) if filiere else "",
                 "effectif": 0,
                 "evalues": 0,
                 "admis": 0,
@@ -1760,11 +1762,12 @@ def statistiques_semestre(
             groupe["credits_n"] += 1
 
     stats_par_niveau = []
-    for groupe in sorted(groupes_niveau.values(), key=lambda g: g["niveau"]):
+    for groupe in sorted(groupes_niveau.values(), key=lambda g: (g.get("filiere", ""), g["niveau"])):
         stats_par_niveau.append(
             {
                 "niveau_id": groupe["niveau_id"],
                 "niveau": groupe["niveau"],
+                "filiere": groupe.get("filiere", ""),
                 "effectif": groupe["effectif"],
                 "evalues": groupe["evalues"],
                 "admis": groupe["admis"],
