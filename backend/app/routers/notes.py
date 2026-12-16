@@ -21,6 +21,7 @@ from ..models import (
     ECUE,
     Affectation,
     DiplomeDelivre,
+    Parametre,
     Enseignant,
     Etudiant,
     Evaluation,
@@ -79,6 +80,7 @@ from ..pdf_notes import (
     generer_pdf_passages,
     generer_pdf_pv,
     generer_pdf_rapport_pedagogique,
+    generer_pdf_fiche_emargement,
     generer_pdf_releve,
     generer_pdf_releve_passage,
 )
@@ -112,6 +114,7 @@ from ..security import (
     ROLE_GESTIONNAIRE,
     ROLE_LECTEUR,
     ROLE_RESPONSABLE_CLASSE,
+    admin_gestionnaire_superviseur,
     admin_ou_gestionnaire,
     utilisateur_courant,
 )
@@ -4747,3 +4750,213 @@ def _pdf_statistiques_enseignants(lignes, annee, session, parite, semestre_id, d
     doc.build(elements)
     tampon.seek(0)
     return tampon
+
+
+# ============================================ Fiche d'émargement (superviseur)
+
+
+def _lignes_emargement(
+    db: Session,
+    annee: str,
+    semestre_id: int | None,
+    filiere_id: int | None,
+    niveau_id: int | None,
+    session: int,
+) -> tuple[list[dict], dict]:
+    semestre = db.get(Semestre, semestre_id) if semestre_id else None
+    niveau = db.get(Niveau, niveau_id) if niveau_id else None
+    filiere = db.get(Filiere, filiere_id) if filiere_id else None
+    if niveau and not filiere:
+        filiere = niveau.filiere
+
+    requete = db.query(Inscription).options(
+        joinedload(Inscription.etudiant),
+        joinedload(Inscription.niveau).joinedload(Niveau.filiere),
+    )
+    if annee:
+        requete = requete.filter(Inscription.annee == annee)
+    elif semestre and semestre.annee:
+        requete = requete.filter(Inscription.annee == semestre.annee)
+    if niveau_id:
+        requete = requete.filter(Inscription.niveau_id == niveau_id)
+    else:
+        if filiere_id:
+            requete = requete.join(Niveau, Inscription.niveau_id == Niveau.id).filter(
+                Niveau.filiere_id == filiere_id
+            )
+        # Un semestre ne concerne que les niveaux auxquels ses UE sont rattachees.
+        if semestre:
+            ids_niveaux = set()
+            for ue in db.query(UE).options(joinedload(UE.niveaux)).filter(
+                UE.semestre_id == semestre.id
+            ).all():
+                ids_niveaux.update(ue.niveau_ids)
+            if ids_niveaux:
+                requete = requete.filter(Inscription.niveau_id.in_(ids_niveaux))
+
+    inscriptions = requete.all()
+    inscriptions = filtrer_inscriptions_niveau_courant(db, inscriptions)
+
+    # Session 2 : ne garder que les étudiants ayant un résultat de session 1
+    # non validé pour le semestre sélectionné (ou, à défaut, tout semestre).
+    if session == 2:
+        filtrees = []
+        for ins in inscriptions:
+            rq = db.query(ResultatSemestre).filter(
+                ResultatSemestre.inscription_id == ins.id,
+                ResultatSemestre.session == 1,
+            )
+            if semestre_id:
+                rq = rq.filter(ResultatSemestre.semestre_id == semestre_id)
+            resultats = rq.all()
+            if not resultats:
+                continue
+            if any((r.statut or "").strip() != "Validé" for r in resultats):
+                filtrees.append(ins)
+        inscriptions = filtrees
+
+    # Déduplication par étudiant.
+    vus: dict[int, Inscription] = {}
+    for ins in inscriptions:
+        if ins.etudiant_id is None:
+            continue
+        courant = vus.get(ins.etudiant_id)
+        if courant is None or (niveau_id and ins.niveau_id == niveau_id and courant.niveau_id != niveau_id):
+            vus[ins.etudiant_id] = ins
+    inscriptions = list(vus.values())
+
+    inscriptions.sort(
+        key=lambda i: (
+            ((i.etudiant.nom or "").lower()) if i.etudiant else "",
+            ((i.etudiant.prenom or "").lower()) if i.etudiant else "",
+            ((i.etudiant.matricule or "")) if i.etudiant else "",
+        )
+    )
+
+    lignes = []
+    for ins in inscriptions:
+        e = ins.etudiant
+        if e is None:
+            continue
+        lignes.append(
+            {
+                "matricule": e.matricule or "",
+                "prenom": e.prenom or "",
+                "nom": e.nom or "",
+                "date_naissance": e.date_naissance.strftime("%d/%m/%Y") if e.date_naissance else "",
+                "lieu_naissance": e.lieu_naissance or "",
+            }
+        )
+
+    contexte = {
+        "annee": annee or (semestre.annee if semestre else ""),
+        "semestre": semestre.nom if semestre else "",
+        "filiere": (filiere.nom if filiere else (niveau.filiere.nom if niveau and niveau.filiere else "")),
+        "filiere_code": (filiere.code if filiere else (niveau.filiere.code if niveau and niveau.filiere else "")),
+        "niveau": niveau.nom if niveau else "",
+        "session": session,
+    }
+    return lignes, contexte
+
+
+def _parametres_rapport_emargement(db: Session, annee: str) -> dict:
+    """Paramètres d'en-tête des rapports, identiques aux relevés/attestations."""
+    valeurs = {
+        "etablissement": "Centre d'Intelligence Artificielle et de Robotique du Mali (CIAR-Mali)",
+        "structure": "Département de la Formation",
+    }
+    param = db.get(Parametre, "rapport_pedagogique_parametres")
+    if param and param.valeur:
+        try:
+            brut = json.loads(param.valeur)
+            if isinstance(brut, dict):
+                if annee and isinstance(brut.get("par_annee"), dict):
+                    valeurs.update(brut["par_annee"].get(annee, {}))
+                else:
+                    valeurs.update({k: v for k, v in brut.items() if k != "par_annee"})
+        except Exception:
+            pass
+    return valeurs
+
+
+def _filtre_emargement_texte(contexte: dict) -> str:
+    parts = []
+    if contexte.get("annee"):
+        parts.append(f"Année académique : {contexte['annee']}")
+    if contexte.get("semestre"):
+        parts.append(f"Semestre : {contexte['semestre']}")
+    if contexte.get("filiere"):
+        parts.append(f"Filière : {contexte['filiere']}")
+    if contexte.get("niveau"):
+        parts.append(f"Niveau : {contexte['niveau']}")
+    parts.append(f"Session : {contexte.get('session') or 1}")
+    return "   |   ".join(parts)
+
+
+@router.get("/emargements/export-csv")
+def exporter_fiche_emargement_csv(
+    annee: str = "",
+    semestre_id: int | None = None,
+    filiere_id: int | None = None,
+    niveau_id: int | None = None,
+    session: int = 1,
+    type_fiche: str = "examen",
+    db: Session = Depends(get_db),
+    _: Utilisateur = Depends(admin_gestionnaire_superviseur),
+):
+    lignes, contexte = _lignes_emargement(db, annee, semestre_id, filiere_id, niveau_id, session)
+    tampon = StringIO()
+    tampon.write("\ufeff")
+    writer = csv.writer(tampon, delimiter=";")
+    writer.writerow([f"FICHE D'EMARGEMENT - {type_fiche.upper()}"])
+    writer.writerow([_filtre_emargement_texte(contexte)])
+    writer.writerow([])
+    writer.writerow(["Matricule", "Prénom", "Nom", "Date de Naissance", "Lieu de Naissance", "Emargement"])
+    for l in lignes:
+        writer.writerow([l["matricule"], l["prenom"], l["nom"], l["date_naissance"], l["lieu_naissance"], ""])
+    nom = f"fiche_emargement_{type_fiche}_session{session}.csv"
+    return StreamingResponse(
+        iter([tampon.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{nom}"'},
+    )
+
+
+@router.get("/emargements/export-pdf")
+def exporter_fiche_emargement_pdf(
+    annee: str = "",
+    semestre_id: int | None = None,
+    filiere_id: int | None = None,
+    niveau_id: int | None = None,
+    session: int = 1,
+    type_fiche: str = "examen",
+    db: Session = Depends(get_db),
+    _: Utilisateur = Depends(admin_gestionnaire_superviseur),
+):
+    lignes, contexte = _lignes_emargement(db, annee, semestre_id, filiere_id, niveau_id, session)
+    type_norm = (type_fiche or "examen").strip().lower()
+    libelle_type = "Devoir" if type_norm == "devoir" else "Examen"
+    titre = f"FICHE D'ÉMARGEMENT — {libelle_type.upper()}"
+    sous = "Session " + str(session)
+    if contexte.get("annee"):
+        sous = f"Année académique {contexte['annee']} — {sous}"
+    RapportParams = _parametres_rapport_emargement(db, contexte.get("annee") or "")
+    etablissement = RapportParams.get(
+        "etablissement", "Centre d'Intelligence Artificielle et de Robotique du Mali (CIAR-Mali)"
+    )
+    departement = RapportParams.get("structure", "Département de la Formation")
+    tampon = generer_pdf_fiche_emargement(
+        etudiants=lignes,
+        etablissement=etablissement,
+        departement=departement,
+        titre=titre,
+        sous_titre=sous,
+        filtre_ligne=_filtre_emargement_texte(contexte),
+        type_fiche=libelle_type,
+    )
+    nom = f"fiche_emargement_{type_norm}_session{session}.pdf"
+    return StreamingResponse(
+        tampon,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{nom}"'},
+    )

@@ -2226,3 +2226,90 @@ def generer_docx_attestation_charges(db: Session, detail: dict, annee: str, pari
     slug = re.sub(r"[^A-Za-z0-9_-]+", "_", nom_complet).strip("_") or "enseignant"
     an_slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(annee)).strip("_") or "annee"
     return tampon, f"attestation_charges_{slug}_{an_slug}.docx"
+
+
+def generer_pdf_fiche_emargement(
+    *,
+    etudiants: list[dict],
+    etablissement: str,
+    departement: str,
+    titre: str,
+    sous_titre: str,
+    filtre_ligne: str,
+    type_fiche: str,
+) -> BytesIO:
+    """Fiche d'émargement (liste d'étudiants à signer) en PDF."""
+    tampon = BytesIO()
+    doc = SimpleDocTemplate(
+        tampon,
+        pagesize=A4,
+        leftMargin=1.2 * cm,
+        rightMargin=1.2 * cm,
+        topMargin=1.0 * cm,
+        bottomMargin=1.2 * cm,
+    )
+    styles = _styles()
+    uni_em = ParagraphStyle("uni_em", parent=styles["universite"], fontSize=10.5, leading=13, alignment=1, spaceAfter=2)
+    dep_em = ParagraphStyle("dep_em", parent=styles["departement"], fontSize=10, leading=12, alignment=1, spaceAfter=2, textColor=colors.HexColor("#334155"))
+    mini_em = ParagraphStyle("mini_em", parent=getSampleStyleSheet()["Normal"], fontSize=7.2, leading=9, alignment=1, textColor=colors.HexColor("#475569"), spaceAfter=1)
+    elements = []
+    if LOGO_CIAR.exists():
+        largeur = 2.6 * cm
+        hauteur = largeur * 337 / 540
+        logo = Image(str(LOGO_CIAR), width=largeur, height=hauteur)
+        logo.hAlign = "CENTER"
+        elements.append(logo)
+    elements.extend([
+        Paragraph("RÉPUBLIQUE DU MALI", styles["ministere"]),
+        Paragraph("Ministère de l'Enseignement Supérieur et de la Recherche", styles["ministere"]),
+        Paragraph(escape(etablissement or "Centre d'Intelligence Artificielle et de Robotique du Mali (CIAR-Mali)"), uni_em),
+        Paragraph(escape(departement or "Département de la Formation"), dep_em),
+        Spacer(1, 6),
+        Paragraph(escape(titre), styles["titre"]),
+        Paragraph(escape(sous_titre), styles["sous_titre"]),
+    ])
+    if filtre_ligne:
+        elements.append(Paragraph(escape(filtre_ligne), mini_em))
+    elements.append(Spacer(1, 0.25 * cm))
+
+    entetes = ["N°", "Matricule", "Prénom", "Nom", "Date de naissance", "Lieu de naissance", "Émargement"]
+    data = [[Paragraph(f"<b>{e}</b>", styles["cellule_centre"]) for e in entetes]]
+    for i, etu in enumerate(etudiants, start=1):
+        data.append([
+            Paragraph(str(i), styles["cellule_centre"]),
+            Paragraph(escape(str(etu.get("matricule") or "")), styles["cellule"]),
+            Paragraph(escape(str(etu.get("prenom") or "")), styles["cellule"]),
+            Paragraph(escape(str(etu.get("nom") or "")), styles["cellule"]),
+            Paragraph(escape(str(etu.get("date_naissance") or "")), styles["cellule_centre"]),
+            Paragraph(escape(str(etu.get("lieu_naissance") or "")), styles["cellule"]),
+            Paragraph("&nbsp;", styles["cellule"]),
+        ])
+    if len(data) == 1:
+        data.append([Paragraph("—", styles["cellule_centre"])] + [Paragraph("Aucun étudiant", styles["cellule"])] + [Paragraph("", styles["cellule"])] * 5)
+
+    table = Table(
+        data,
+        repeatRows=1,
+        colWidths=[0.9 * cm, 2.4 * cm, 3.0 * cm, 3.0 * cm, 2.4 * cm, 3.5 * cm, 3.8 * cm],
+    )
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#94a3b8")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("MINROWHEIGHT", (0, 1), (-1, -1), 0.65 * cm),
+    ]))
+    elements.append(table)
+    elements.append(Spacer(1, 0.35 * cm))
+    elements.append(Paragraph(
+        f"<i>Nombre d'étudiants : {len(etudiants)} &nbsp;|&nbsp; Type : {escape(type_fiche)}</i>",
+        styles["cellule"],
+    ))
+    doc.build(elements, onFirstPage=_pied_de_page, onLaterPages=_pied_de_page)
+    tampon.seek(0)
+    return tampon
