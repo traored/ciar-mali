@@ -43,6 +43,51 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
       ? app.semestresTous
       : app.semestres;
 
+  List<Map<String, dynamic>> _niveauxReference(AppState app) =>
+      app.niveauxTous.isNotEmpty ? app.niveauxTous : app.niveaux;
+
+  /// Semestres de l'année universitaire sélectionnée.
+  List<Map<String, dynamic>> _semestresPourAnnee(AppState app) {
+    final liste = _semestres(app);
+    if (_annee.isEmpty) return liste;
+    return liste
+        .where((semestre) => '${semestre['annee'] ?? ''}' == _annee)
+        .toList();
+  }
+
+  /// Filières concernées par le semestre sélectionné (via ses UE).
+  List<Map<String, dynamic>> _filieresPourSemestre(AppState app) {
+    if (_semestreId == null) return app.filieres;
+    final idsNiveaux = <int>{};
+    for (final ue in app.ues) {
+      if (ue['semestre_id'] != _semestreId) continue;
+      final ids = ue['niveau_ids'];
+      if (ids is List && ids.isNotEmpty) {
+        idsNiveaux.addAll(ids.whereType<int>());
+      } else if (ue['niveau_id'] is int) {
+        idsNiveaux.add(ue['niveau_id'] as int);
+      }
+    }
+    if (idsNiveaux.isEmpty) return app.filieres;
+    final idsFilieres = _niveauxReference(app)
+        .where((niveau) => idsNiveaux.contains(niveau['id']))
+        .map((niveau) => niveau['filiere_id'])
+        .whereType<int>()
+        .toSet();
+    return app.filieres
+        .where((filiere) => idsFilieres.contains(filiere['id']))
+        .toList();
+  }
+
+  /// Niveaux de la filière sélectionnée.
+  List<Map<String, dynamic>> _niveauxPourFiliere(AppState app) {
+    final liste = _niveauxReference(app);
+    if (_filiereId == null) return liste;
+    return liste
+        .where((niveau) => niveau['filiere_id'] == _filiereId)
+        .toList();
+  }
+
   Map<String, dynamic> _filtres() => {
         if (_annee.isNotEmpty) 'annee': _annee,
         if (_semestreId != null) 'semestre_id': _semestreId,
@@ -77,13 +122,8 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
       if (!mounted) return;
       setState(() {
         _ecues = liste;
-        if (liste.isEmpty) {
+        if (_ecueId != null && !liste.any((e) => e['id'] == _ecueId)) {
           _ecueId = null;
-        } else if (_ecueId == null ||
-            !liste.any((e) => e['id'] == _ecueId)) {
-          // Une fiche s'imprime pour un ECUE précis : on sélectionne donc
-          // automatiquement le premier ECUE disponible.
-          _ecueId = liste.first['id'] as int;
         }
       });
     } catch (_) {
@@ -93,9 +133,26 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
     }
   }
 
-  void _changerFiltre(void Function() changement) {
+  void _changerFiltre(
+    void Function() changement, {
+    bool reinitialiserSemestre = false,
+    bool reinitialiserFiliere = false,
+    bool reinitialiserNiveau = false,
+  }) {
     setState(() {
       changement();
+      if (reinitialiserSemestre) {
+        _semestreId = null;
+        _filiereId = null;
+        _niveauId = null;
+      }
+      if (reinitialiserFiliere) {
+        _filiereId = null;
+        _niveauId = null;
+      }
+      if (reinitialiserNiveau) {
+        _niveauId = null;
+      }
       _ecues = [];
       _ecueId = null;
     });
@@ -128,7 +185,9 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
     final annees = _annees(app);
-    final semestres = _semestres(app);
+    final semestres = _semestresPourAnnee(app);
+    final filieres = _filieresPourSemestre(app);
+    final niveaux = _niveauxPourFiliere(app);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
@@ -173,7 +232,7 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                         ],
                         onChanged: (valeur) => _changerFiltre(() {
                           _annee = valeur ?? '';
-                        }),
+                        }, reinitialiserSemestre: true),
                       ),
                     ),
                     SizedBox(
@@ -205,23 +264,54 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                         ],
                         onChanged: (valeur) => _changerFiltre(() {
                           _semestreId = valeur;
-                        }),
+                        }, reinitialiserFiliere: true),
                       ),
                     ),
-                    selecteurFiliere(app, _filiereId, (valeur) {
-                      _changerFiltre(() => _filiereId = valeur);
-                    }),
+                    SizedBox(
+                      width: 230,
+                      child: DropdownButtonFormField<int?>(
+                        key: ValueKey<int?>(_filiereId),
+                        initialValue: filieres.any((f) => f['id'] == _filiereId)
+                            ? _filiereId
+                            : null,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Filière',
+                          isDense: true,
+                        ),
+                        items: [
+                          const DropdownMenuItem<int?>(
+                            value: null,
+                            child: Text('Toutes les filières'),
+                          ),
+                          for (final filiere in filieres)
+                            DropdownMenuItem<int?>(
+                              value: filiere['id'] as int,
+                              child: Text(
+                                '${filiere['code']} — ${filiere['nom']}',
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                        ],
+                        onChanged: (valeur) => _changerFiltre(() {
+                          _filiereId = valeur;
+                        }, reinitialiserNiveau: true),
+                      ),
+                    ),
                     selecteurNiveau(
                       app,
                       _niveauId,
                       (valeur) => _changerFiltre(() => _niveauId = valeur),
                       tous: true,
+                      niveaux: niveaux,
                     ),
                     SizedBox(
                       width: 280,
-                      child: DropdownButtonFormField<int>(
+                      child: DropdownButtonFormField<int?>(
                         key: ValueKey<int?>(_ecueId),
-                        initialValue: _ecueId ?? 0,
+                        initialValue:
+                            _ecues.any((e) => e['id'] == _ecueId) ? _ecueId : null,
                         isExpanded: true,
                         decoration: InputDecoration(
                           labelText: _chargementEcues
@@ -230,13 +320,12 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                           isDense: true,
                         ),
                         items: [
-                          if (_ecues.isEmpty)
-                            const DropdownMenuItem<int>(
-                              value: 0,
-                              child: Text('Aucun ECUE disponible'),
-                            ),
+                          const DropdownMenuItem<int?>(
+                            value: null,
+                            child: Text('Tous les ECUE'),
+                          ),
                           for (final ecue in _ecues)
-                            DropdownMenuItem<int>(
+                            DropdownMenuItem<int?>(
                               value: ecue['id'] as int,
                               child: Text(
                                 '${ecue['code']} — ${ecue['nom']}',
@@ -245,9 +334,8 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                               ),
                             ),
                         ],
-                        onChanged: _ecues.isEmpty
-                            ? null
-                            : (valeur) => setState(() => _ecueId = valeur),
+                        onChanged: (valeur) =>
+                            setState(() => _ecueId = valeur),
                       ),
                     ),
                     selecteurSession(_session, (valeur) {
@@ -285,16 +373,12 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                   runSpacing: 10,
                   children: [
                     FilledButton.icon(
-                      onPressed: _exportEnCours || _ecueId == null
-                          ? null
-                          : () => _exporter('csv'),
+                      onPressed: _exportEnCours ? null : () => _exporter('csv'),
                       icon: const Icon(Icons.file_download_outlined, size: 18),
                       label: const Text('Exporter en CSV'),
                     ),
                     OutlinedButton.icon(
-                      onPressed: _exportEnCours || _ecueId == null
-                          ? null
-                          : () => _exporter('pdf'),
+                      onPressed: _exportEnCours ? null : () => _exporter('pdf'),
                       icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
                       label: const Text('Exporter en PDF'),
                     ),
@@ -333,8 +417,9 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'Une fiche est imprimée pour l’ECUE sélectionné. L’en-tête '
-                  'du PDF est identique pour la session 1 et la session 2 : '
+                  'Une fiche est imprimée pour l’ECUE sélectionné, ou pour '
+                  'tous les ECUE. L’en-tête du PDF est identique pour la '
+                  'session 1 et la session 2 : '
                   'logo CIAR, Centre d’Intelligence Artificielle et de Robotique '
                   'du Mali (CIAR-Mali), Département de la Formation.',
                   style: TextStyle(
