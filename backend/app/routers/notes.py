@@ -4468,9 +4468,13 @@ def _semestres_stats_notes(db: Session, annee: str, semestre_id: int | None, par
     if semestre_id is not None:
         semestres = [s for s in semestres if s.id == semestre_id]
     elif parite == "impairs":
-        semestres = [s for s in semestres if _numero_semestre_stats(s) % 2 == 1]
+        semestres = [
+            s for s in semestres if _numero_semestre_stats(s) in (1, 3, 5, 7, 9)
+        ]
     elif parite == "pairs":
-        semestres = [s for s in semestres if _numero_semestre_stats(s) % 2 == 0]
+        semestres = [
+            s for s in semestres if _numero_semestre_stats(s) in (2, 4, 6, 8, 10)
+        ]
     return semestres
 
 
@@ -4489,6 +4493,7 @@ def _stats_enseignants_notes(
             db.query(Affectation)
             .options(
                 joinedload(Affectation.enseignant),
+                joinedload(Affectation.groupe),
                 joinedload(Affectation.ecue).joinedload(ECUE.ue).joinedload(UE.semestre),
                 joinedload(Affectation.ecue).joinedload(ECUE.ue).selectinload(UE.niveaux),
             )
@@ -4510,10 +4515,24 @@ def _stats_enseignants_notes(
                     "ecues": {},
                 },
             )
-            entree["ecues"][ecue.id] = ecue
+            groupe_ecue = entree["ecues"].setdefault(
+                ecue.id, {"ecue": ecue, "affectations": []}
+            )
+            groupe_ecue["affectations"].append(affectation)
 
         for entree in par_enseignant.values():
-            ecues = sorted(entree["ecues"].values(), key=lambda e: ((e.code or ""), (e.nom or "")))
+            # Seuls les ECUE avec un volume de CM > 0 sont retenus. Le calcul
+            # utilise volumes_declares pour honorer le CM mutualisé et la
+            # reprise sur le volume de l'ECUE quand l'affectation est vide.
+            ecues = []
+            for groupe_ecue in entree["ecues"].values():
+                volumes = volumes_declares(groupe_ecue["affectations"])
+                if (volumes.get("cm") or 0) <= 0:
+                    continue
+                ecues.append(groupe_ecue["ecue"])
+            ecues.sort(key=lambda e: ((e.nom or ""), (e.code or "")))
+            if not ecues:
+                continue
             total_inscrits = 0
             total_notes = 0
             for ecue in ecues:
