@@ -4486,8 +4486,17 @@ def _stats_enseignants_notes(
     session: int,
 ) -> list[dict]:
     semestres = _semestres_stats_notes(db, annee, semestre_id, parite)
+    ordre_semestres = {s.id: rang for rang, s in enumerate(semestres)}
+    # En mode « impairs » ou « pairs », un enseignant donne une seule ligne :
+    # on additionne ses ECUE, ses inscrits et ses notes d'examen sur tous les
+    # semestres de la parité. Pour un semestre précis, on garde une ligne par
+    # semestre (le comportement habituel).
+    aggreger = semestre_id is None and parite in ("impairs", "pairs")
     lignes: list[dict] = []
     cache_inscrits: dict[tuple[int, int], set[int]] = {}
+    cache_evaluations: dict[tuple[int, int, int], list[int]] = {}
+
+    par_enseignant: dict[int, dict] = {}
     for semestre in semestres:
         affectations = (
             db.query(Affectation)
@@ -4500,7 +4509,6 @@ def _stats_enseignants_notes(
             .filter(Affectation.semestre_id == semestre.id)
             .all()
         )
-        par_enseignant: dict[int, dict] = {}
         for affectation in affectations:
             enseignant = affectation.enseignant
             ecue = affectation.ecue
@@ -4515,68 +4523,108 @@ def _stats_enseignants_notes(
                     "ecues": {},
                 },
             )
+            cle = (semestre.id, ecue.id)
             groupe_ecue = entree["ecues"].setdefault(
-                ecue.id, {"ecue": ecue, "affectations": []}
+                cle, {"ecue": ecue, "semestre": semestre, "affectations": []}
             )
             groupe_ecue["affectations"].append(affectation)
 
-        for entree in par_enseignant.values():
-            # Seuls les ECUE avec un volume de CM > 0 sont retenus. Le calcul
-            # utilise volumes_declares pour honorer le CM mutualisé et la
-            # reprise sur le volume de l'ECUE quand l'affectation est vide.
-            ecues = []
-            for groupe_ecue in entree["ecues"].values():
-                volumes = volumes_declares(groupe_ecue["affectations"])
-                if (volumes.get("cm") or 0) <= 0:
-                    continue
-                ecues.append(groupe_ecue["ecue"])
-            ecues.sort(key=lambda e: ((e.nom or ""), (e.code or "")))
-            if not ecues:
-                continue
-            total_inscrits = 0
-            total_notes = 0
-            for ecue in ecues:
-                cle = (ecue.id, session)
-                if cle not in cache_inscrits:
-                    cache_inscrits[cle] = {
-                        ins.id for ins in _inscriptions_ecue(db, ecue, session, False)
-                    }
-                ids_inscriptions = cache_inscrits[cle]
-                total_inscrits += len(ids_inscriptions)
-                evaluations_examen = [
-                    evaluation
+    groupes_par_enseignant: list[tuple[dict, list[dict]]] = []
+    for entree in par_enseignant.values():
+        groupes_tries = sorted(
+            entree["ecues"].values(),
+            key=lambda g: (
+                ordre_semestres.get(g["semestre"].id, 0),
+                g["ecue"].nom or "",
+                g["ecue"].code or "",
+            ),
+        )
+        if aggreger:
+            groupes_par_enseignant.append((entree, groupes_tries))
+        else:
+            for semestre in semestres:
+                groupes = [
+                    g for g in groupes_tries if g["semestre"].id == semestre.id
+                ]
+                if groupes:
+                    groupes_par_enseignant.append((entree, groupes))
+
+    for entree, groupes in groupes_par_enseignant:
+        # Seuls les ECUE avec un volume de CM > 0 sont retenus. Le calcul
+        # utilise volumes_declares pour honorer le CM mutualisé et la
+        # reprise sur le volume de l'ECUE quand l'affectation est vide.
+        groupes_cm = [
+            groupe
+            for groupe in groupes
+            if (volumes_declares(groupe["affectations"]).get("cm") or 0) > 0
+        ]
+        if not groupes_cm:
+            continue
+        noms_ecues: list[str] = []
+        ids_ecues_vus: set[int] = set()
+        total_inscrits = 0
+        total_notes = 0
+        for groupe in groupes_cm:
+            ecue = groupe["ecue"]
+            semestre_ecue = groupe["semestre"]
+            if ecue.nom and ecue.id not in ids_ecues_vus:
+                noms_ecues.append(ecue.nom)
+                ids_ecues_vus.add(ecue.id)
+            cle = (ecue.id, session)
+            if cle not in cache_inscrits:
+                cache_inscrits[cle] = {
+                    ins.id for ins in _inscriptions_ecue(db, ecue, session, False)
+                }
+            ids_inscriptions = cache_inscrits[cle]
+            total_inscrits += len(ids_inscriptions)
+            cle_eval = (ecue.id, semestre_ecue.id, session)
+            if cle_eval not in cache_evaluations:
+                cache_evaluations[cle_eval] = [
+                    evaluation.id
                     for evaluation in db.query(Evaluation)
                     .filter(
                         Evaluation.ecue_id == ecue.id,
-                        Evaluation.semestre_id == semestre.id,
+                        Evaluation.semestre_id == semestre_ecue.id,
                         Evaluation.session == session,
                     )
                     .all()
                     if _est_examen(evaluation)
                 ]
-                eval_ids = [e.id for e in evaluations_examen]
-                if eval_ids and ids_inscriptions:
-                    total_notes += (
-                        db.query(Note)
-                        .filter(
-                            Note.evaluation_id.in_(eval_ids),
-                            Note.inscription_id.in_(ids_inscriptions),
-                        )
-                        .count()
+            eval_ids = cache_evaluations[cle_eval]
+            if eval_ids and ids_inscriptions:
+                total_notes += (
+                    db.query(Note)
+                    .filter(
+                        Note.evaluation_id.in_(eval_ids),
+                        Note.inscription_id.in_(ids_inscriptions),
                     )
-            lignes.append(
-                {
-                    "matricule": entree["matricule"],
-                    "prenom": entree["prenom"],
-                    "nom": entree["nom"],
-                    "ecues": ", ".join([e.nom for e in ecues if e.nom]),
-                    "inscrits": total_inscrits,
-                    "notes_examen": total_notes,
-                    "semestre": semestre.nom,
-                    "session": session,
-                }
-            )
-    lignes.sort(key=lambda x: ((x["nom"] or "").lower(), (x["prenom"] or "").lower(), x["semestre"]))
+                    .count()
+                )
+        semestres_utilises = sorted(
+            {g["semestre"].id: g["semestre"] for g in groupes_cm}.values(),
+            key=lambda s: ordre_semestres.get(s.id, 0),
+        )
+        lignes.append(
+            {
+                "matricule": entree["matricule"],
+                "prenom": entree["prenom"],
+                "nom": entree["nom"],
+                "ecues": ", ".join(noms_ecues),
+                "inscrits": total_inscrits,
+                "notes_examen": total_notes,
+                "semestre": ", ".join(
+                    s.nom for s in semestres_utilises if s.nom
+                ),
+                "session": session,
+            }
+        )
+    lignes.sort(
+        key=lambda x: (
+            (x["nom"] or "").lower(),
+            (x["prenom"] or "").lower(),
+            x["semestre"],
+        )
+    )
     return lignes
 
 
@@ -4686,7 +4734,7 @@ def _pdf_statistiques_enseignants(lignes, annee, session, parite, semestre_id, d
         ])
     if len(data) == 1:
         data.append([Paragraph("Aucune donnée", styles["Petit"])] + [Paragraph("", styles["Petit"])] * 7)
-    table = Table(data, repeatRows=1, colWidths=[2.2*cm, 2.8*cm, 2.8*cm, 10.5*cm, 1.6*cm, 2.2*cm, 2.8*cm, 1.2*cm])
+    table = Table(data, repeatRows=1, colWidths=[2.2*cm, 2.6*cm, 2.6*cm, 8.3*cm, 1.4*cm, 2.0*cm, 5.4*cm, 1.1*cm])
     table.setStyle(TableStyle([
         ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#1f4e79")),
         ("TEXTCOLOR", (0,0), (-1,0), colors.white),
