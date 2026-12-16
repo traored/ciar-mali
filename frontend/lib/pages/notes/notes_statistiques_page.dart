@@ -84,6 +84,7 @@ class _NotesStatistiquesPageState extends State<NotesStatistiquesPage> {
     final app = context.watch<AppState>();
     final donnees = _donnees ?? {};
     final ues = (donnees['ues'] as List?) ?? [];
+    final parNiveau = (donnees['par_niveau'] as List?) ?? [];
     final mentions = Map<String, dynamic>.from(donnees['mentions'] as Map? ?? {});
     final tauxSaisie = ((donnees['taux_saisie'] as num?) ?? 0).toDouble() / 100;
 
@@ -341,6 +342,68 @@ class _NotesStatistiquesPageState extends State<NotesStatistiquesPage> {
                                     ),
                                   ),
                                 ),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            CarteTableau(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+                    child: Text(
+                      'Résultats par niveau — session $_session',
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  if (parNiveau.isEmpty)
+                    const EtatVide(
+                      message: 'Aucun résultat pour cette session.',
+                      icone: Icons.groups_outlined,
+                    )
+                  else
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: DataTable(
+                        columnSpacing: 22,
+                        horizontalMargin: 18,
+                        showCheckboxColumn: false,
+                        columns: const [
+                          DataColumn(label: Text('NIVEAU')),
+                          DataColumn(label: Text('EFFECTIF'), numeric: true),
+                          DataColumn(label: Text('ÉVALUÉS'), numeric: true),
+                          DataColumn(label: Text('ADMIS'), numeric: true),
+                          DataColumn(label: Text('EN ATTENTE'), numeric: true),
+                          DataColumn(label: Text('TAUX DE RÉUSSITE')),
+                          DataColumn(label: Text('MOYENNE')),
+                          DataColumn(label: Text('CRÉDITS MOY.'), numeric: true),
+                        ],
+                        rows: [
+                          for (final niveau in parNiveau)
+                            DataRow(
+                              cells: [
+                                DataCell(Text('${niveau['niveau'] ?? '—'}')),
+                                DataCell(Text('${niveau['effectif'] ?? 0}')),
+                                DataCell(Text('${niveau['evalues'] ?? 0}')),
+                                DataCell(Text('${niveau['admis'] ?? 0}')),
+                                DataCell(Text('${niveau['en_attente'] ?? 0}')),
+                                DataCell(
+                                  Pastille(
+                                    '${noteTexte(niveau['taux_reussite'], decimales: 1)} %',
+                                    couleur: _couleurTaux(
+                                      ((niveau['taux_reussite'] as num?) ?? 0).toDouble(),
+                                    ),
+                                  ),
+                                ),
+                                DataCell(Text('/${noteTexte(niveau['moyenne'])}')),
+                                DataCell(Text('${noteTexte(niveau['credits_moyens'])}')),
                               ],
                             ),
                         ],

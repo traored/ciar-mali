@@ -1109,13 +1109,16 @@ def calculer_semestre(
     semestre_id: int,
     session: int = 1,
     niveau_id: int | None = None,
+    donnees: DonneesCalcul | None = None,
+    commit: bool = True,
 ) -> list[ResultatSemestre]:
     inscriptions = inscriptions_du_semestre(db, semestre_id, niveau_id)
-    donnees = (
-        precharger_donnees(db, [i.id for i in inscriptions], [semestre_id])
-        if inscriptions
-        else None
-    )
+    if donnees is None:
+        donnees = (
+            precharger_donnees(db, [i.id for i in inscriptions], [semestre_id])
+            if inscriptions
+            else None
+        )
     resultats = []
     for inscription in inscriptions:
         resultat, _ = calculer_et_enregistrer(
@@ -1124,9 +1127,14 @@ def calculer_semestre(
         if resultat is not None:
             resultats.append(resultat)
     realigner_resultats_verrouilles(db, resultats)
-    db.commit()
-    for resultat in resultats:
-        db.refresh(resultat)
+    if commit:
+        db.commit()
+        for resultat in resultats:
+            db.refresh(resultat)
+    else:
+        # Le rapport enchaîne les sessions avec le même cache : on ne fait que
+        # flush pour obtenir les identifiants sans expirer les objets chargés.
+        db.flush()
     return resultats
 
 
@@ -1527,6 +1535,7 @@ def statistiques_semestre(
     session: int = 1,
     niveau_id: int | None = None,
     ecue_ids: list[int] | None = None,
+    donnees: DonneesCalcul | None = None,
 ) -> dict:
     """Statistiques du semestre, éventuellement restreintes aux ECUE d'un enseignant."""
     filtre_ecues = set(ecue_ids) if ecue_ids is not None else None
@@ -1538,6 +1547,9 @@ def statistiques_semestre(
 
     resultats = (
         db.query(ResultatSemestre)
+        .options(
+            joinedload(ResultatSemestre.inscription).joinedload(Inscription.niveau)
+        )
         .filter(
             ResultatSemestre.semestre_id == semestre_id,
             ResultatSemestre.session == session,
@@ -1568,33 +1580,46 @@ def statistiques_semestre(
     )
     inscriptions = inscriptions_du_semestre(db, semestre_id, niveau_id)
 
-    def _eligible_session2_ecue(ecue, candidats):
+    donnees_calcul = donnees
+    if session == 2 and donnees_calcul is None and inscriptions:
+        donnees_calcul = precharger_donnees(
+            db, [ins.id for ins in inscriptions], [semestre_id]
+        )
+
+    def _eligible_session2_ecue(ecue, candidats, donnees):
         # Même règle que la saisie notes : échec ECUE en S1 + UE non validée.
-        if not ecue or not ecue.ue:
+        # Le cache évite des milliers d'allers-retours sur une base distante.
+        if not ecue or not ecue.ue or donnees is None:
             return []
         ue = ecue.ue
         semestre = ue.semestre
+        evaluations_s1 = {
+            evaluation.id
+            for evaluation in donnees.evaluations_par_ecue.get(ecue.id, [])
+            if evaluation.session == 1
+        }
         eligibles_ecue = []
         for inscription in candidats:
             if semestre is not None and inscription.annee and inscription.annee != semestre.annee:
                 continue
-            a_des_notes = (
-                db.query(Note.id)
-                .join(Evaluation, Note.evaluation_id == Evaluation.id)
-                .filter(
-                    Note.inscription_id == inscription.id,
-                    Evaluation.ecue_id == ecue.id,
-                    Evaluation.session == 1,
+            notes_s1 = [
+                note
+                for note in donnees.notes_par_inscription_ecue.get(
+                    (inscription.id, ecue.id), []
                 )
-                .first()
-            )
-            if a_des_notes is None:
+                if note.evaluation_id in evaluations_s1
+            ]
+            if not notes_s1:
                 continue
-            calcul = moyenne_ecue(db, inscription.id, ecue.id, ue.semestre_id, 1)
+            calcul = moyenne_ecue(
+                db, inscription.id, ecue.id, ue.semestre_id, 1, donnees
+            )
             moyenne_session1 = calcul["moyenne"]
             if moyenne_session1 is not None and moyenne_session1 >= 10:
                 continue
-            resultat = resultat_inscription(db, inscription, ue.semestre_id, 1)
+            resultat = resultat_inscription(
+                db, inscription, ue.semestre_id, 1, donnees
+            )
             detail_ue = next(
                 (detail for detail in resultat["ues"] if detail["ue_id"] == ue.id), None
             )
@@ -1603,6 +1628,29 @@ def statistiques_semestre(
             eligibles_ecue.append(inscription)
         return eligibles_ecue
 
+    ecues_semestre = [
+        ecue
+        for ecue in (
+            db.query(ECUE)
+            .join(UE, ECUE.ue_id == UE.id)
+            .filter(UE.semestre_id == semestre_id)
+            .order_by(UE.code, ECUE.code)
+            .all()
+        )
+        if (niveau_id is None or (ecue.ue and niveau_id in ecue.ue.niveau_ids))
+        and ecue_autorisee(ecue)
+    ]
+    eligibles_par_ecue = {}
+    if session == 2:
+        for ecue in ecues_semestre:
+            candidats = [
+                ins for ins in inscriptions
+                if ecue.ue and ins.niveau_id in ecue.ue.niveau_ids
+            ]
+            eligibles_par_ecue[ecue.id] = _eligible_session2_ecue(
+                ecue, candidats, donnees_calcul
+            )
+
     effectifs_par_niveau = {}
     for inscription in inscriptions:
         effectifs_par_niveau[inscription.niveau_id] = (
@@ -1610,7 +1658,6 @@ def statistiques_semestre(
         )
     attendues = 0
     eligibles_session2_ids = set()
-    cache_eligibles_ecue = {}
     for evaluation in evaluations:
         ecue = evaluation.ecue
         if ecue is None or ecue.ue is None:
@@ -1619,14 +1666,7 @@ def statistiques_semestre(
         if niveau_id is not None and niveau_id not in ids_niveaux_ue:
             continue
         if session == 2:
-            if ecue.id not in cache_eligibles_ecue:
-                # candidats = inscriptions des niveaux de l'UE (périmètre semestre)
-                candidats = [
-                    ins for ins in inscriptions
-                    if ins.niveau_id in ids_niveaux_ue
-                ]
-                cache_eligibles_ecue[ecue.id] = _eligible_session2_ecue(ecue, candidats)
-            eligibles = cache_eligibles_ecue[ecue.id]
+            eligibles = eligibles_par_ecue.get(ecue.id, [])
             attendues += len(eligibles)
             eligibles_session2_ids.update(ins.id for ins in eligibles)
         else:
@@ -1675,20 +1715,104 @@ def statistiques_semestre(
         if resultat.mention:
             mentions[resultat.mention] = mentions.get(resultat.mention, 0) + 1
 
-    stats_ues = []
-    for ue in (
+    details_par_resultat = {}
+    for resultat in resultats:
+        try:
+            details_par_resultat[resultat.id] = json.loads(resultat.detail or "{}")
+        except ValueError:
+            details_par_resultat[resultat.id] = {}
+
+    # Résultats par niveau pour la session affichée ? ces indicateurs sont
+    # calculés ici pour rester cohérents avec le filtre session 2 (étudiants
+    # éligibles uniquement) et avec les cartes du tableau de bord.
+    groupes_niveau = {}
+    for resultat in resultats:
+        niveau = resultat.inscription.niveau if resultat.inscription else None
+        cle = niveau.id if niveau else 0
+        groupe = groupes_niveau.setdefault(
+            cle,
+            {
+                "niveau_id": niveau.id if niveau else None,
+                "niveau": niveau.nom if niveau else "Niveau non renseigné",
+                "effectif": 0,
+                "evalues": 0,
+                "admis": 0,
+                "en_attente": 0,
+                "moy_sum": 0.0,
+                "moy_n": 0,
+                "credits_sum": 0.0,
+                "credits_n": 0,
+            },
+        )
+        groupe["effectif"] += 1
+        statut = (resultat.statut or "").strip()
+        evalue = statut != "En attente" or bool((resultat.decision or "").strip())
+        if evalue:
+            groupe["evalues"] += 1
+            if admis_pour(resultat):
+                groupe["admis"] += 1
+        else:
+            groupe["en_attente"] += 1
+        if statut != "En attente":
+            groupe["moy_sum"] += float(resultat.moyenne or 0)
+            groupe["moy_n"] += 1
+            groupe["credits_sum"] += float(resultat.credits_obtenus or 0)
+            groupe["credits_n"] += 1
+
+    stats_par_niveau = []
+    for groupe in sorted(groupes_niveau.values(), key=lambda g: g["niveau"]):
+        stats_par_niveau.append(
+            {
+                "niveau_id": groupe["niveau_id"],
+                "niveau": groupe["niveau"],
+                "effectif": groupe["effectif"],
+                "evalues": groupe["evalues"],
+                "admis": groupe["admis"],
+                "en_attente": groupe["en_attente"],
+                "taux_reussite": round(
+                    groupe["admis"] / groupe["evalues"] * 100, 1
+                )
+                if groupe["evalues"]
+                else 0.0,
+                "moyenne": round(groupe["moy_sum"] / groupe["moy_n"], 2)
+                if groupe["moy_n"]
+                else 0.0,
+                "credits_moyens": round(
+                    groupe["credits_sum"] / groupe["credits_n"], 2
+                )
+                if groupe["credits_n"]
+                else 0.0,
+            }
+        )
+
+    ues_semestre = (
         db.query(UE).filter(UE.semestre_id == semestre_id).order_by(UE.code).all()
-    ):
+    )
+    stats_ues = []
+    for ue in ues_semestre:
         if niveau_id is not None and niveau_id not in ue.niveau_ids:
             continue
-        if filtre_ecues is not None and not any(ecue_autorisee(e) for e in ue.ecues):
+        if filtre_ecues is not None and not any(
+            ecue_autorisee(e) for e in ecues_semestre if e.ue_id == ue.id
+        ):
             continue
+        if session == 2:
+            ids_eligibles_ue = set()
+            for ecue in ecues_semestre:
+                if ecue.ue_id == ue.id:
+                    ids_eligibles_ue.update(
+                        ins.id for ins in eligibles_par_ecue.get(ecue.id, [])
+                    )
+            resultats_ue = [
+                r for r in resultats if r.inscription_id in ids_eligibles_ue
+            ]
+            inscrits = len(ids_eligibles_ue)
+        else:
+            resultats_ue = resultats
+            inscrits = None
         moyennes = []
-        for resultat in resultats:
-            try:
-                detail = json.loads(resultat.detail or "{}")
-            except ValueError:
-                continue
+        for resultat in resultats_ue:
+            detail = details_par_resultat.get(resultat.id, {})
             for bloc in detail.get("ues", []):
                 if bloc.get("ue_id") != ue.id:
                     continue
@@ -1705,7 +1829,7 @@ def statistiques_semestre(
                 "code": ue.code,
                 "nom": ue.nom,
                 "credits": ue.credits,
-                "inscrits": len(moyennes),
+                "inscrits": inscrits if inscrits is not None else len(moyennes),
                 "moyenne": round(sum(moyennes) / len(moyennes), 2) if moyennes else 0.0,
                 "taux_reussite": round(
                     len([m for m in moyennes if m >= 10]) / len(moyennes) * 100, 1
@@ -1716,25 +1840,21 @@ def statistiques_semestre(
         )
 
     stats_ecues = []
-    for ecue in (
-        db.query(ECUE)
-        .join(UE, ECUE.ue_id == UE.id)
-        .filter(UE.semestre_id == semestre_id)
-        .order_by(UE.code, ECUE.code)
-        .all()
-    ):
-        if niveau_id is not None and (
-            ecue.ue is None or niveau_id not in ecue.ue.niveau_ids
-        ):
-            continue
-        if not ecue_autorisee(ecue):
-            continue
+    for ecue in ecues_semestre:
+        if session == 2:
+            ids_eligibles_ecue = {
+                ins.id for ins in eligibles_par_ecue.get(ecue.id, [])
+            }
+            resultats_ecue = [
+                r for r in resultats if r.inscription_id in ids_eligibles_ecue
+            ]
+            inscrits = len(ids_eligibles_ecue)
+        else:
+            resultats_ecue = resultats
+            inscrits = None
         moyennes = []
-        for resultat in resultats:
-            try:
-                detail = json.loads(resultat.detail or "{}")
-            except ValueError:
-                continue
+        for resultat in resultats_ecue:
+            detail = details_par_resultat.get(resultat.id, {})
             for bloc_ue in detail.get("ues", []):
                 for bloc_ecue in bloc_ue.get("ecues", []):
                     if bloc_ecue.get("ecue_id") != ecue.id:
@@ -1751,7 +1871,7 @@ def statistiques_semestre(
                 "nom": ecue.nom,
                 "ue_code": ecue.ue.code if ecue.ue else "",
                 "credits": ecue.credits or 0,
-                "inscrits": len(moyennes),
+                "inscrits": inscrits if inscrits is not None else len(moyennes),
                 "moyenne": round(sum(moyennes) / len(moyennes), 2) if moyennes else 0.0,
                 "taux_reussite": round(
                     len([m for m in moyennes if m >= 10]) / len(moyennes) * 100, 1
@@ -1778,6 +1898,7 @@ def statistiques_semestre(
         "resultats_evalues": len(evalues),
         "en_attente": en_attente,
         "mentions": mentions,
+        "par_niveau": stats_par_niveau,
         "ues": stats_ues,
         "ecues": stats_ecues,
     }

@@ -1641,7 +1641,12 @@ def generer_pdf_rapport_pedagogique(
     rattrapage (2), avec dates du semestre, synthèse, résultats par niveau,
     statistiques UE et ECUE.
     """
-    from .notes_service import calculer_semestre, statistiques_semestre
+    from .notes_service import (
+        calculer_semestre,
+        inscriptions_du_semestre,
+        precharger_donnees,
+        statistiques_semestre,
+    )
 
     semestres = (
         db.query(Semestre)
@@ -1740,9 +1745,23 @@ def generer_pdf_rapport_pedagogique(
     details = []
     for semestre in semestres:
         dates = f"{_date_fr(semestre.date_debut)} - {_date_fr(semestre.date_fin)}"
+        inscriptions = inscriptions_du_semestre(db, semestre.id)
+        donnees = (
+            precharger_donnees(db, [i.id for i in inscriptions], [semestre.id])
+            if inscriptions
+            else None
+        )
         for session in (1, 2):
-            stats = statistiques_semestre(db, semestre.id, session=session)
-            resultats = calculer_semestre(db, semestre.id, session=session)
+            # Recalculer avant les statistiques : celles-ci doivent lire des
+            # résultats à jour, y compris pour le périmètre session 2.
+            # Le préchargement est partagé : sans lui, le rapport enchaîne
+            # plusieurs milliers de petites requêtes sur la base distante.
+            resultats = calculer_semestre(
+                db, semestre.id, session=session, donnees=donnees, commit=False
+            )
+            stats = statistiques_semestre(
+                db, semestre.id, session=session, donnees=donnees
+            )
             details.append((semestre, session, stats, resultats, dates))
             vue.append([
                 cellule(semestre.nom),
@@ -1754,6 +1773,9 @@ def generer_pdf_rapport_pedagogique(
                 cellule(f"{_nombre(stats.get('taux_reussite', 0))} %", centre=True),
                 cellule(f"{_nombre(stats.get('moyenne_generale', 0))} / 20", centre=True),
             ])
+    # Les Calculs des sessions ont été faits avec `commit=False` pour partager
+    # le même cache : on valide l'ensemble une seule fois ici.
+    db.commit()
     elements.append(style_tableau(vue, [3.2*cm, 4.4*cm, 2.0*cm, 1.8*cm, 1.8*cm, 1.6*cm, 2.4*cm, 3.0*cm]))
     elements.append(Spacer(1, 10))
 
@@ -1789,40 +1811,24 @@ def generer_pdf_rapport_pedagogique(
         elements.append(style_tableau(synth, [6.5*cm, 9.5*cm]))
         elements.append(Spacer(1, 4))
 
-        # Résultats par niveau
-        groupes = {}
-        for r in resultats:
-            niv = r.niveau_nom or "Niveau non renseigné"
-            g = groupes.setdefault(niv, {"effectif": 0, "admis": 0, "evalues": 0, "moy_sum": 0.0, "moy_n": 0, "cr_sum": 0.0, "cr_n": 0})
-            g["effectif"] += 1
-            statut = (r.statut or "").strip()
-            decision = (r.decision or "").strip().upper()
-            evalue = statut != "En attente" or bool(decision)
-            if evalue:
-                g["evalues"] += 1
-                est_admis = decision == "ADMIS" if decision else statut == "Validé"
-                if est_admis:
-                    g["admis"] += 1
-            if statut != "En attente":
-                g["moy_sum"] += float(r.moyenne or 0)
-                g["moy_n"] += 1
-                g["cr_sum"] += float(r.credits_obtenus or 0)
-                g["cr_n"] += 1
-        lignes_niv = [[cellule_entete(x) for x in ["Niveau", "Effectif", "Évalués", "Admis", "Taux réussite", "Moyenne", "Crédits moy."]]]
-        for niv in sorted(groupes.keys()):
-            g = groupes[niv]
-            taux = (g["admis"] / g["evalues"] * 100) if g["evalues"] else 0
-            moy = (g["moy_sum"] / g["moy_n"]) if g["moy_n"] else 0
-            cr = (g["cr_sum"] / g["cr_n"]) if g["cr_n"] else 0
+        # Résultats par niveau (les chiffres viennent des mêmes statistiques
+        # que le tableau de bord, avec le filtre session 2 éligible uniquement).
+        lignes_niv = [[cellule_entete(x) for x in ["Niveau", "Effectif", "Évalués", "Admis", "En attente", "Taux réussite", "Moyenne", "Crédits moy."]]]
+        for g in stats.get("par_niveau") or []:
             lignes_niv.append([
-                cellule(niv), cellule(g["effectif"], centre=True), cellule(g["evalues"], centre=True),
-                cellule(g["admis"], centre=True), cellule(f"{_nombre(taux)} %", centre=True),
-                cellule(f"{_nombre(moy)} / 20", centre=True), cellule(_nombre(cr), centre=True),
+                cellule(g.get("niveau", "")), cellule(g.get("effectif", 0), centre=True),
+                cellule(g.get("evalues", 0), centre=True), cellule(g.get("admis", 0), centre=True),
+                cellule(g.get("en_attente", 0), centre=True),
+                cellule(f"{_nombre(g.get('taux_reussite', 0))} %", centre=True),
+                cellule(f"{_nombre(g.get('moyenne', 0))} / 20", centre=True),
+                cellule(_nombre(g.get("credits_moyens", 0)), centre=True),
             ])
         if len(lignes_niv) == 1:
-            lignes_niv.append([cellule("Aucune donnée")] + [cellule("—", centre=True)] * 6)
-        elements.append(Paragraph("Résultats par niveau", styles["RapportPetit"]))
-        elements.append(style_tableau(lignes_niv, [7.0*cm, 1.8*cm, 1.8*cm, 1.6*cm, 2.2*cm, 2.4*cm, 2.4*cm]))
+            lignes_niv.append([cellule("Aucune donnée")] + [cellule("—", centre=True)] * 7)
+        elements.append(
+            Paragraph(f"Résultats par niveau — Session {session}", styles["RapportPetit"])
+        )
+        elements.append(style_tableau(lignes_niv, [5.6*cm, 1.5*cm, 1.5*cm, 1.4*cm, 1.8*cm, 2.0*cm, 2.1*cm, 2.1*cm]))
         elements.append(Spacer(1, 4))
 
         # UE
