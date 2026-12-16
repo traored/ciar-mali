@@ -105,7 +105,7 @@ def sante():
     return {
         "statut": "ok",
         "application": "Gestion des emplois du temps universitaires",
-        "version": "2026-12-16-stats",
+        "version": "2026-12-16-export-enseignants",
     }
 
 

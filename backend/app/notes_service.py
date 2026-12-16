@@ -1101,7 +1101,55 @@ def inscriptions_du_semestre(
         requete = requete.filter(Inscription.annee == semestre.annee)
     if niveau_id is not None:
         requete = requete.filter(Inscription.niveau_id == niveau_id)
-    return requete.order_by(Inscription.etudiant_id).all()
+    inscriptions = requete.order_by(Inscription.etudiant_id).all()
+    return filtrer_inscriptions_niveau_courant(db, inscriptions)
+
+
+def filtrer_inscriptions_niveau_courant(
+    db: Session, inscriptions: list[Inscription]
+) -> list[Inscription]:
+    """Garde uniquement l'inscription de plus haut niveau par filière/année.
+
+    Un étudiant inscrit en MPSI 1 et MPSI 2 sur la même année ne doit pas
+    être compté dans les statistiques de MPSI 1 : une inscription de niveau
+    supérieur dans la même filière exclut les niveaux inférieurs.
+    """
+    if not inscriptions:
+        return []
+    etudiant_ids = {i.etudiant_id for i in inscriptions if i.etudiant_id is not None}
+    annees = {i.annee for i in inscriptions if i.annee}
+    if not etudiant_ids or not annees:
+        return list(inscriptions)
+
+    candidats = (
+        db.query(Inscription)
+        .options(joinedload(Inscription.niveau))
+        .filter(Inscription.etudiant_id.in_(etudiant_ids))
+        .all()
+    )
+    rangs: list[tuple[int, int, int, int, str]] = []
+    for ins in candidats:
+        if ins.niveau is None or ins.etudiant_id is None:
+            continue
+        if ins.annee and ins.annee not in annees:
+            continue
+        rangs.append(
+            (ins.id, ins.etudiant_id, ins.niveau.filiere_id or 0, ins.niveau.ordre or 0, ins.annee or "")
+        )
+
+    autorises: set[int] = set()
+    for ins in inscriptions:
+        superieur = any(
+            other_id != ins.id
+            and other_etudiant == ins.etudiant_id
+            and other_filiere == (ins.niveau.filiere_id or 0 if ins.niveau else 0)
+            and other_ordre > (ins.niveau.ordre or 0 if ins.niveau else 0)
+            and other_annee == (ins.annee or "")
+            for other_id, other_etudiant, other_filiere, other_ordre, other_annee in rangs
+        )
+        if not superieur:
+            autorises.add(ins.id)
+    return [i for i in inscriptions if i.id in autorises]
 
 
 def calculer_semestre(
@@ -1560,6 +1608,13 @@ def statistiques_semestre(
         resultats = [
             r for r in resultats if r.inscription and r.inscription.niveau_id == niveau_id
         ]
+    # Un étudiant inscrit en MPSI 1 et MPSI 2 sur la même année ne doit pas
+    # apparaître dans les statistiques de MPSI 1.
+    inscriptions_autorisees = filtrer_inscriptions_niveau_courant(
+        db, [r.inscription for r in resultats if r.inscription is not None]
+    )
+    ids_autorises = {i.id for i in inscriptions_autorisees}
+    resultats = [r for r in resultats if r.inscription and r.inscription.id in ids_autorises]
     realigner_resultats_verrouilles(db, resultats)
 
     evaluations = (

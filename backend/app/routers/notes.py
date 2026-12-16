@@ -43,6 +43,7 @@ from ..models import (
 from ..notes_service import (
     MODES_SESSION2,
     calculer_et_enregistrer,
+    filtrer_inscriptions_niveau_courant,
     calculer_semestre,
     coefficient_devoir,
     coefficient_examen,
@@ -1613,6 +1614,7 @@ def _inscriptions_ecue(
         or not inscription.annee
         or inscription.annee == semestre.annee
     ]
+    inscriptions = filtrer_inscriptions_niveau_courant(db, inscriptions)
     if session != 2 or inclure_tous:
         return inscriptions
 
@@ -4550,12 +4552,8 @@ def statistiques_enseignants_notes(
     semestre_id: int | None = None,
     parite: str = "tous",
     db: Session = Depends(get_db),
-    utilisateur: Utilisateur = Depends(utilisateur_courant),
+    _: Utilisateur = Depends(admin_ou_gestionnaire),
 ):
-    if _est_etudiant(utilisateur):
-        raise HTTPException(403, "Accès réservé à l'administration.")
-    if not _est_admin_ou_gestionnaire(utilisateur):
-        raise HTTPException(403, "Accès réservé à l'administration/gestionnaire.")
     return {
         "lignes": _stats_enseignants_notes(db, annee, semestre_id, parite, session),
         "annee": annee,
@@ -4571,10 +4569,8 @@ def exporter_statistiques_enseignants_csv(
     semestre_id: int | None = None,
     parite: str = "tous",
     db: Session = Depends(get_db),
-    utilisateur: Utilisateur = Depends(utilisateur_courant),
+    _: Utilisateur = Depends(admin_ou_gestionnaire),
 ):
-    if not _est_admin_ou_gestionnaire(utilisateur):
-        raise HTTPException(403, "Accès réservé à l'administration/gestionnaire.")
     lignes = _stats_enseignants_notes(db, annee, semestre_id, parite, session)
     sortie = StringIO()
     sortie.write("\ufeff")
@@ -4604,10 +4600,8 @@ def exporter_statistiques_enseignants_pdf(
     semestre_id: int | None = None,
     parite: str = "tous",
     db: Session = Depends(get_db),
-    utilisateur: Utilisateur = Depends(utilisateur_courant),
+    _: Utilisateur = Depends(admin_ou_gestionnaire),
 ):
-    if not _est_admin_ou_gestionnaire(utilisateur):
-        raise HTTPException(403, "Accès réservé à l'administration/gestionnaire.")
     lignes = _stats_enseignants_notes(db, annee, semestre_id, parite, session)
     tampon = _pdf_statistiques_enseignants(lignes, annee, session, parite, semestre_id, db)
     nom = f"statistiques_enseignants_session{session}.pdf"
