@@ -77,8 +77,13 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
       if (!mounted) return;
       setState(() {
         _ecues = liste;
-        if (_ecueId != null && !liste.any((e) => e['id'] == _ecueId)) {
+        if (liste.isEmpty) {
           _ecueId = null;
+        } else if (_ecueId == null ||
+            !liste.any((e) => e['id'] == _ecueId)) {
+          // Une fiche s'imprime pour un ECUE précis : on sélectionne donc
+          // automatiquement le premier ECUE disponible.
+          _ecueId = liste.first['id'] as int;
         }
       });
     } catch (_) {
@@ -91,6 +96,7 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
   void _changerFiltre(void Function() changement) {
     setState(() {
       changement();
+      _ecues = [];
       _ecueId = null;
     });
     _chargerEcues();
@@ -151,7 +157,7 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                         initialValue: annees.contains(_annee) ? _annee : null,
                         isExpanded: true,
                         decoration: const InputDecoration(
-                          labelText: 'Année académique',
+                          labelText: 'Année universitaire',
                           isDense: true,
                         ),
                         items: [
@@ -213,10 +219,9 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                     ),
                     SizedBox(
                       width: 280,
-                      child: DropdownButtonFormField<int?>(
+                      child: DropdownButtonFormField<int>(
                         key: ValueKey<int?>(_ecueId),
-                        initialValue:
-                            _ecues.any((e) => e['id'] == _ecueId) ? _ecueId : null,
+                        initialValue: _ecueId ?? 0,
                         isExpanded: true,
                         decoration: InputDecoration(
                           labelText: _chargementEcues
@@ -225,12 +230,13 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                           isDense: true,
                         ),
                         items: [
-                          const DropdownMenuItem<int?>(
-                            value: null,
-                            child: Text('Tous les ECUE'),
-                          ),
+                          if (_ecues.isEmpty)
+                            const DropdownMenuItem<int>(
+                              value: 0,
+                              child: Text('Aucun ECUE disponible'),
+                            ),
                           for (final ecue in _ecues)
-                            DropdownMenuItem<int?>(
+                            DropdownMenuItem<int>(
                               value: ecue['id'] as int,
                               child: Text(
                                 '${ecue['code']} — ${ecue['nom']}',
@@ -239,8 +245,9 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                               ),
                             ),
                         ],
-                        onChanged: (valeur) =>
-                            setState(() => _ecueId = valeur),
+                        onChanged: _ecues.isEmpty
+                            ? null
+                            : (valeur) => setState(() => _ecueId = valeur),
                       ),
                     ),
                     selecteurSession(_session, (valeur) {
@@ -278,12 +285,16 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                   runSpacing: 10,
                   children: [
                     FilledButton.icon(
-                      onPressed: _exportEnCours ? null : () => _exporter('csv'),
+                      onPressed: _exportEnCours || _ecueId == null
+                          ? null
+                          : () => _exporter('csv'),
                       icon: const Icon(Icons.file_download_outlined, size: 18),
                       label: const Text('Exporter en CSV'),
                     ),
                     OutlinedButton.icon(
-                      onPressed: _exportEnCours ? null : () => _exporter('pdf'),
+                      onPressed: _exportEnCours || _ecueId == null
+                          ? null
+                          : () => _exporter('pdf'),
                       icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
                       label: const Text('Exporter en PDF'),
                     ),
@@ -322,9 +333,10 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'L’en-tête du PDF est identique pour la session 1 et la '
-                  'session 2 : logo CIAR, Centre d’Intelligence Artificielle '
-                  'et de Robotique du Mali (CIAR-Mali), Département de la Formation.',
+                  'Une fiche est imprimée pour l’ECUE sélectionné. L’en-tête '
+                  'du PDF est identique pour la session 1 et la session 2 : '
+                  'logo CIAR, Centre d’Intelligence Artificielle et de Robotique '
+                  'du Mali (CIAR-Mali), Département de la Formation.',
                   style: TextStyle(
                     color: AppCouleurs.texteDoux,
                     fontSize: 12.5,
