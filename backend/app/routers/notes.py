@@ -4762,44 +4762,64 @@ def _lignes_emargement(
     filiere_id: int | None,
     niveau_id: int | None,
     session: int,
+    ecue_id: int | None = None,
 ) -> tuple[list[dict], dict]:
     semestre = db.get(Semestre, semestre_id) if semestre_id else None
+    ecue = db.get(ECUE, ecue_id) if ecue_id else None
     niveau = db.get(Niveau, niveau_id) if niveau_id else None
     filiere = db.get(Filiere, filiere_id) if filiere_id else None
     if niveau and not filiere:
         filiere = niveau.filiere
 
-    requete = db.query(Inscription).options(
-        joinedload(Inscription.etudiant),
-        joinedload(Inscription.niveau).joinedload(Niveau.filiere),
-    )
-    if annee:
-        requete = requete.filter(Inscription.annee == annee)
-    elif semestre and semestre.annee:
-        requete = requete.filter(Inscription.annee == semestre.annee)
-    if niveau_id:
-        requete = requete.filter(Inscription.niveau_id == niveau_id)
+    if ecue is not None:
+        # L'ECUE porte ses propres niveaux et son propre semestre : on reprend
+        # la règle utilisée pour la saisie des notes (rattrapage en session 2).
+        inscriptions = _inscriptions_ecue(db, ecue, session)
+        if annee:
+            inscriptions = [ins for ins in inscriptions if ins.annee == annee]
+        elif semestre and semestre.annee:
+            inscriptions = [ins for ins in inscriptions if ins.annee == semestre.annee]
+        if niveau_id:
+            inscriptions = [ins for ins in inscriptions if ins.niveau_id == niveau_id]
+        elif filiere_id:
+            inscriptions = [
+                ins
+                for ins in inscriptions
+                if ins.niveau is not None and ins.niveau.filiere_id == filiere_id
+            ]
     else:
-        if filiere_id:
-            requete = requete.join(Niveau, Inscription.niveau_id == Niveau.id).filter(
-                Niveau.filiere_id == filiere_id
-            )
-        # Un semestre ne concerne que les niveaux auxquels ses UE sont rattachees.
-        if semestre:
-            ids_niveaux = set()
-            for ue in db.query(UE).options(joinedload(UE.niveaux)).filter(
-                UE.semestre_id == semestre.id
-            ).all():
-                ids_niveaux.update(ue.niveau_ids)
-            if ids_niveaux:
-                requete = requete.filter(Inscription.niveau_id.in_(ids_niveaux))
+        requete = db.query(Inscription).options(
+            joinedload(Inscription.etudiant),
+            joinedload(Inscription.niveau).joinedload(Niveau.filiere),
+        )
+        if annee:
+            requete = requete.filter(Inscription.annee == annee)
+        elif semestre and semestre.annee:
+            requete = requete.filter(Inscription.annee == semestre.annee)
+        if niveau_id:
+            requete = requete.filter(Inscription.niveau_id == niveau_id)
+        else:
+            if filiere_id:
+                requete = requete.join(Niveau, Inscription.niveau_id == Niveau.id).filter(
+                    Niveau.filiere_id == filiere_id
+                )
+            # Un semestre ne concerne que les niveaux auxquels ses UE sont rattachees.
+            if semestre:
+                ids_niveaux = set()
+                for ue in db.query(UE).options(joinedload(UE.niveaux)).filter(
+                    UE.semestre_id == semestre.id
+                ).all():
+                    ids_niveaux.update(ue.niveau_ids)
+                if ids_niveaux:
+                    requete = requete.filter(Inscription.niveau_id.in_(ids_niveaux))
+        inscriptions = requete.all()
 
-    inscriptions = requete.all()
     inscriptions = filtrer_inscriptions_niveau_courant(db, inscriptions)
 
     # Session 2 : ne garder que les étudiants ayant un résultat de session 1
     # non validé pour le semestre sélectionné (ou, à défaut, tout semestre).
-    if session == 2:
+    # Avec un ECUE, _inscriptions_ecue a déjà appliqué la règle de rattrapage.
+    if session == 2 and ecue is None:
         filtrees = []
         for ins in inscriptions:
             rq = db.query(ResultatSemestre).filter(
@@ -4854,6 +4874,7 @@ def _lignes_emargement(
         "filiere": (filiere.nom if filiere else (niveau.filiere.nom if niveau and niveau.filiere else "")),
         "filiere_code": (filiere.code if filiere else (niveau.filiere.code if niveau and niveau.filiere else "")),
         "niveau": niveau.nom if niveau else "",
+        "ecue": f"{ecue.code} — {ecue.nom}" if ecue is not None else "",
         "session": session,
     }
     return lignes, contexte
@@ -4889,8 +4910,64 @@ def _filtre_emargement_texte(contexte: dict) -> str:
         parts.append(f"Filière : {contexte['filiere']}")
     if contexte.get("niveau"):
         parts.append(f"Niveau : {contexte['niveau']}")
+    if contexte.get("ecue"):
+        parts.append(f"ECUE : {contexte['ecue']}")
     parts.append(f"Session : {contexte.get('session') or 1}")
     return "   |   ".join(parts)
+
+
+@router.get("/emargements/ecues")
+def options_emargement_ecues(
+    annee: str = "",
+    semestre_id: int | None = None,
+    filiere_id: int | None = None,
+    niveau_id: int | None = None,
+    db: Session = Depends(get_db),
+    _: Utilisateur = Depends(admin_gestionnaire_superviseur),
+):
+    """ECUE disponibles pour les filtres de la fiche d'émargement."""
+    requete = (
+        db.query(ECUE)
+        .options(joinedload(ECUE.ue), joinedload(ECUE.semestre))
+        .join(UE, ECUE.ue_id == UE.id)
+        .join(Semestre, ECUE.semestre_id == Semestre.id)
+    )
+    if annee:
+        requete = requete.filter(Semestre.annee == annee)
+    if semestre_id:
+        requete = requete.filter(ECUE.semestre_id == semestre_id)
+
+    resultats = []
+    for ecue in requete.all():
+        ids_niveaux = ecue.ue.niveau_ids if ecue.ue else []
+        if niveau_id and niveau_id not in ids_niveaux:
+            continue
+        if filiere_id:
+            ids_filieres = set()
+            for niveau_id_ecue in ids_niveaux:
+                niveau_ecue = db.get(Niveau, niveau_id_ecue)
+                if niveau_ecue and niveau_ecue.filiere_id:
+                    ids_filieres.add(niveau_ecue.filiere_id)
+            if filiere_id not in ids_filieres:
+                continue
+        resultats.append(
+            {
+                "id": ecue.id,
+                "code": ecue.code,
+                "nom": ecue.nom,
+                "semestre": ecue.semestre.nom if ecue.semestre else "",
+                "annee": ecue.semestre.annee if ecue.semestre else "",
+                "niveau": ecue.niveau_nom,
+            }
+        )
+    resultats.sort(
+        key=lambda item: (
+            item["annee"],
+            item["semestre"],
+            item["code"],
+        )
+    )
+    return resultats
 
 
 @router.get("/emargements/export-csv")
@@ -4899,12 +4976,15 @@ def exporter_fiche_emargement_csv(
     semestre_id: int | None = None,
     filiere_id: int | None = None,
     niveau_id: int | None = None,
+    ecue_id: int | None = None,
     session: int = 1,
     type_fiche: str = "examen",
     db: Session = Depends(get_db),
     _: Utilisateur = Depends(admin_gestionnaire_superviseur),
 ):
-    lignes, contexte = _lignes_emargement(db, annee, semestre_id, filiere_id, niveau_id, session)
+    lignes, contexte = _lignes_emargement(
+        db, annee, semestre_id, filiere_id, niveau_id, session, ecue_id
+    )
     tampon = StringIO()
     tampon.write("\ufeff")
     writer = csv.writer(tampon, delimiter=";")
@@ -4928,12 +5008,15 @@ def exporter_fiche_emargement_pdf(
     semestre_id: int | None = None,
     filiere_id: int | None = None,
     niveau_id: int | None = None,
+    ecue_id: int | None = None,
     session: int = 1,
     type_fiche: str = "examen",
     db: Session = Depends(get_db),
     _: Utilisateur = Depends(admin_gestionnaire_superviseur),
 ):
-    lignes, contexte = _lignes_emargement(db, annee, semestre_id, filiere_id, niveau_id, session)
+    lignes, contexte = _lignes_emargement(
+        db, annee, semestre_id, filiere_id, niveau_id, session, ecue_id
+    )
     type_norm = (type_fiche or "examen").strip().lower()
     libelle_type = "Devoir" if type_norm == "devoir" else "Examen"
     titre = f"FICHE D'ÉMARGEMENT — {libelle_type.upper()}"
