@@ -4903,7 +4903,7 @@ def _parametres_rapport_emargement(db: Session, annee: str) -> dict:
 def _filtre_emargement_texte(contexte: dict) -> str:
     parts = []
     if contexte.get("annee"):
-        parts.append(f"Année académique : {contexte['annee']}")
+        parts.append(f"Année universitaire : {contexte['annee']}")
     if contexte.get("semestre"):
         parts.append(f"Semestre : {contexte['semestre']}")
     if contexte.get("filiere"):
@@ -5022,7 +5022,7 @@ def exporter_fiche_emargement_pdf(
     titre = f"FICHE D'ÉMARGEMENT — {libelle_type.upper()}"
     sous = "Session " + str(session)
     if contexte.get("annee"):
-        sous = f"Année académique {contexte['annee']} — {sous}"
+        sous = f"Année universitaire {contexte['annee']} — {sous}"
     RapportParams = _parametres_rapport_emargement(db, contexte.get("annee") or "")
     etablissement = RapportParams.get(
         "etablissement", "Centre d'Intelligence Artificielle et de Robotique du Mali (CIAR-Mali)"
