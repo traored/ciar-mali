@@ -22,6 +22,12 @@ class _NotesStatistiquesPageState extends State<NotesStatistiquesPage> {
   String? _erreur;
   Map<String, dynamic>? _donnees;
 
+  String _exportAnnee = '';
+  String _exportParite = 'tous';
+  int? _exportSemestreId;
+  int _exportSession = 1;
+  bool _exportEnCours = false;
+
   /// Semestres proposés dans le sélecteur.
   ///
   /// Un enseignant ne voit que les semestres où il est affecté ; les autres
@@ -76,6 +82,39 @@ class _NotesStatistiquesPageState extends State<NotesStatistiquesPage> {
       if (mounted) setState(() => _erreur = e.toString());
     } finally {
       if (mounted) setState(() => _chargement = false);
+    }
+  }
+
+  Future<void> _exporterStatsEnseignants(String format) async {
+    final app = context.read<AppState>();
+    setState(() => _exportEnCours = true);
+    try {
+      final params = <String, dynamic>{
+        'session': _exportSession,
+        'parite': _exportParite,
+        if (_exportAnnee.isNotEmpty) 'annee': _exportAnnee,
+        if (_exportSemestreId != null) 'semestre_id': _exportSemestreId,
+      };
+      final ext = format == 'csv' ? 'csv' : 'pdf';
+      final mime = format == 'csv'
+          ? 'text/csv;charset=utf-8'
+          : 'application/pdf';
+      final annee = _exportAnnee.isEmpty ? 'toutes' : _exportAnnee.replaceAll('/', '-');
+      await telechargerDepuisApi(
+        context,
+        app,
+        '/notes/statistiques/enseignants/export-$ext',
+        'statistiques_enseignants_${annee}_session_$_exportSession.$ext',
+        mime,
+        parametres: params,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Export impossible : $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _exportEnCours = false);
     }
   }
 
@@ -414,6 +453,95 @@ class _NotesStatistiquesPageState extends State<NotesStatistiquesPage> {
                 ],
               ),
             ),
+            if (app.peutModifier) ...[
+              const SizedBox(height: 16),
+              CarteSection(
+                titre: 'Export statistiques par enseignant',
+                sousTitre:
+                    'Matricule, prénom, nom, ECUE, inscrits, notes saisies, semestre, session.',
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  crossAxisAlignment: WrapCrossAlignment.end,
+                  children: [
+                    SizedBox(
+                      width: 180,
+                      child: DropdownButtonFormField<String>(
+                        value: _exportAnnee,
+                        decoration: const InputDecoration(labelText: 'Année'),
+                        items: [
+                          const DropdownMenuItem(value: '', child: Text('Toutes les années')),
+                          ...{
+                            for (final s in (app.semestresTous.isNotEmpty ? app.semestresTous : app.semestres))
+                              '${s['annee'] ?? ''}'
+                          }
+                              .where((a) => a.trim().isNotEmpty)
+                              .map((a) => DropdownMenuItem(value: a, child: Text(a))),
+                        ],
+                        onChanged: (v) => setState(() => _exportAnnee = v ?? ''),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 220,
+                      child: DropdownButtonFormField<String>(
+                        value: _exportParite,
+                        decoration: const InputDecoration(labelText: 'Semestre'),
+                        items: const [
+                          DropdownMenuItem(value: 'tous', child: Text('Tous les semestres')),
+                          DropdownMenuItem(value: 'impairs', child: Text('Semestres impairs (1,3,5,7,9)')),
+                          DropdownMenuItem(value: 'pairs', child: Text('Semestres pairs (2,4,6,8,10)')),
+                          DropdownMenuItem(value: 'precis', child: Text('Semestre précis')),
+                        ],
+                        onChanged: (v) => setState(() {
+                          _exportParite = v ?? 'tous';
+                          if (_exportParite != 'precis') _exportSemestreId = null;
+                        }),
+                      ),
+                    ),
+                    if (_exportParite == 'precis')
+                      SizedBox(
+                        width: 240,
+                        child: DropdownButtonFormField<int?>(
+                          value: _exportSemestreId,
+                          decoration: const InputDecoration(labelText: 'Semestre précis'),
+                          items: [
+                            const DropdownMenuItem<int?>(value: null, child: Text('Choisir...')),
+                            for (final s in (app.semestresTous.isNotEmpty ? app.semestresTous : app.semestres))
+                              if (_exportAnnee.isEmpty || '${s['annee'] ?? ''}' == _exportAnnee)
+                                DropdownMenuItem<int?>(
+                                  value: s['id'] as int?,
+                                  child: Text('${s['nom'] ?? ''} (${s['annee'] ?? ''})'),
+                                ),
+                          ],
+                          onChanged: (v) => setState(() => _exportSemestreId = v),
+                        ),
+                      ),
+                    SizedBox(
+                      width: 160,
+                      child: DropdownButtonFormField<int>(
+                        value: _exportSession,
+                        decoration: const InputDecoration(labelText: 'Session'),
+                        items: const [
+                          DropdownMenuItem(value: 1, child: Text('Session 1')),
+                          DropdownMenuItem(value: 2, child: Text('Session 2')),
+                        ],
+                        onChanged: (v) => setState(() => _exportSession = v ?? 1),
+                      ),
+                    ),
+                    FilledButton.icon(
+                      onPressed: _exportEnCours ? null : () => _exporterStatsEnseignants('csv'),
+                      icon: const Icon(Icons.table_view_outlined),
+                      label: const Text('Exporter CSV'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _exportEnCours ? null : () => _exporterStatsEnseignants('pdf'),
+                      icon: const Icon(Icons.picture_as_pdf_outlined),
+                      label: const Text('Exporter PDF'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ],
       ),

@@ -4446,3 +4446,227 @@ def detail_seances_annulees(
         "seances": lignes,
         "total": len(lignes),
     }
+
+
+# ============================================ Statistiques par enseignant (export)
+
+def _semestres_stats_notes(db: Session, annee: str, semestre_id: int | None, parite: str):
+    requete = db.query(Semestre)
+    if annee:
+        requete = requete.filter(Semestre.annee == annee)
+    semestres = requete.order_by(Semestre.numero, Semestre.id).all()
+    if semestre_id is not None:
+        semestres = [s for s in semestres if s.id == semestre_id]
+    elif parite == "impairs":
+        semestres = [s for s in semestres if (s.numero or 0) % 2 == 1]
+    elif parite == "pairs":
+        semestres = [s for s in semestres if (s.numero or 0) % 2 == 0]
+    return semestres
+
+
+def _stats_enseignants_notes(
+    db: Session,
+    annee: str,
+    semestre_id: int | None,
+    parite: str,
+    session: int,
+) -> list[dict]:
+    semestres = _semestres_stats_notes(db, annee, semestre_id, parite)
+    lignes: list[dict] = []
+    cache_inscrits: dict[tuple[int, int], int] = {}
+    for semestre in semestres:
+        affectations = (
+            db.query(Affectation)
+            .options(
+                joinedload(Affectation.enseignant),
+                joinedload(Affectation.ecue).joinedload(ECUE.ue).joinedload(UE.semestre),
+                joinedload(Affectation.ecue).joinedload(ECUE.ue).selectinload(UE.niveaux),
+            )
+            .filter(Affectation.semestre_id == semestre.id)
+            .all()
+        )
+        par_enseignant: dict[int, dict] = {}
+        for affectation in affectations:
+            enseignant = affectation.enseignant
+            ecue = affectation.ecue
+            if enseignant is None or ecue is None:
+                continue
+            entree = par_enseignant.setdefault(
+                enseignant.id,
+                {
+                    "matricule": enseignant.matricule or "",
+                    "prenom": enseignant.prenom or "",
+                    "nom": enseignant.nom or "",
+                    "ecues": {},
+                },
+            )
+            entree["ecues"][ecue.id] = ecue
+
+        for entree in par_enseignant.values():
+            ecues = sorted(entree["ecues"].values(), key=lambda e: ((e.code or ""), (e.nom or "")))
+            total_inscrits = 0
+            total_notes = 0
+            for ecue in ecues:
+                cle = (ecue.id, session)
+                if cle not in cache_inscrits:
+                    cache_inscrits[cle] = len(_inscriptions_ecue(db, ecue, session, False))
+                total_inscrits += cache_inscrits[cle]
+                eval_ids = [
+                    row[0]
+                    for row in db.query(Evaluation.id)
+                    .filter(
+                        Evaluation.ecue_id == ecue.id,
+                        Evaluation.semestre_id == semestre.id,
+                        Evaluation.session == session,
+                    )
+                    .all()
+                ]
+                if eval_ids:
+                    total_notes += (
+                        db.query(Note)
+                        .filter(Note.evaluation_id.in_(eval_ids))
+                        .count()
+                    )
+            lignes.append(
+                {
+                    "matricule": entree["matricule"],
+                    "prenom": entree["prenom"],
+                    "nom": entree["nom"],
+                    "ecues": ", ".join([e.code for e in ecues if e.code]),
+                    "inscrits": total_inscrits,
+                    "notes_saisies": total_notes,
+                    "semestre": semestre.nom,
+                    "session": session,
+                }
+            )
+    lignes.sort(key=lambda x: ((x["nom"] or "").lower(), (x["prenom"] or "").lower(), x["semestre"]))
+    return lignes
+
+
+@router.get("/statistiques/enseignants")
+def statistiques_enseignants_notes(
+    annee: str = "",
+    session: int = 1,
+    semestre_id: int | None = None,
+    parite: str = "tous",
+    db: Session = Depends(get_db),
+    utilisateur: Utilisateur = Depends(utilisateur_courant),
+):
+    if _est_etudiant(utilisateur):
+        raise HTTPException(403, "Accès réservé à l'administration.")
+    if not _est_admin_ou_gestionnaire(utilisateur):
+        raise HTTPException(403, "Accès réservé à l'administration/gestionnaire.")
+    return {
+        "lignes": _stats_enseignants_notes(db, annee, semestre_id, parite, session),
+        "annee": annee,
+        "session": session,
+        "parite": parite,
+    }
+
+
+@router.get("/statistiques/enseignants/export-csv")
+def exporter_statistiques_enseignants_csv(
+    annee: str = "",
+    session: int = 1,
+    semestre_id: int | None = None,
+    parite: str = "tous",
+    db: Session = Depends(get_db),
+    utilisateur: Utilisateur = Depends(utilisateur_courant),
+):
+    if not _est_admin_ou_gestionnaire(utilisateur):
+        raise HTTPException(403, "Accès réservé à l'administration/gestionnaire.")
+    lignes = _stats_enseignants_notes(db, annee, semestre_id, parite, session)
+    sortie = StringIO()
+    sortie.write("\ufeff")
+    writer = csv.writer(sortie, delimiter=";", lineterminator="\n")
+    writer.writerow([
+        "Matricule", "Prénom", "Nom", "Liste des ECUE",
+        "Nombre d'étudiants inscrits", "Nombre total de notes saisies",
+        "Semestre", "Session",
+    ])
+    for ligne in lignes:
+        writer.writerow([
+            ligne["matricule"], ligne["prenom"], ligne["nom"], ligne["ecues"],
+            ligne["inscrits"], ligne["notes_saisies"], ligne["semestre"], ligne["session"],
+        ])
+    nom = f"statistiques_enseignants_session{session}.csv"
+    return StreamingResponse(
+        iter([sortie.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{nom}"'},
+    )
+
+
+@router.get("/statistiques/enseignants/export-pdf")
+def exporter_statistiques_enseignants_pdf(
+    annee: str = "",
+    session: int = 1,
+    semestre_id: int | None = None,
+    parite: str = "tous",
+    db: Session = Depends(get_db),
+    utilisateur: Utilisateur = Depends(utilisateur_courant),
+):
+    if not _est_admin_ou_gestionnaire(utilisateur):
+        raise HTTPException(403, "Accès réservé à l'administration/gestionnaire.")
+    lignes = _stats_enseignants_notes(db, annee, semestre_id, parite, session)
+    tampon = _pdf_statistiques_enseignants(lignes, annee, session, parite, semestre_id, db)
+    nom = f"statistiques_enseignants_session{session}.pdf"
+    return StreamingResponse(
+        tampon,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{nom}"'},
+    )
+
+
+def _pdf_statistiques_enseignants(lignes, annee, session, parite, semestre_id, db):
+    from io import BytesIO
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import cm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    tampon = BytesIO()
+    doc = SimpleDocTemplate(tampon, pagesize=landscape(A4), leftMargin=1*cm, rightMargin=1*cm, topMargin=1*cm, bottomMargin=1*cm)
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(name="Petit", parent=styles["Normal"], fontSize=7, leading=9))
+    styles.add(ParagraphStyle(name="PetitCentre", parent=styles["Normal"], fontSize=7, leading=9, alignment=1))
+    elements = []
+    elements.append(Paragraph("Statistiques par enseignant", styles["Title"]))
+    filtre_semestre = parite
+    if semestre_id is not None:
+        sem = db.get(Semestre, semestre_id)
+        filtre_semestre = sem.nom if sem else str(semestre_id)
+    elements.append(Paragraph(
+        f"Année : {annee or 'Toutes'} &nbsp;|&nbsp; Semestre : {filtre_semestre} &nbsp;|&nbsp; Session : {session}",
+        styles["Normal"],
+    ))
+    elements.append(Spacer(1, 0.3*cm))
+    entetes = ["Matricule", "Prénom", "Nom", "Liste des ECUE", "Inscrits", "Notes saisies", "Semestre", "Session"]
+    data = [[Paragraph(f"<b>{e}</b>", styles["PetitCentre"]) for e in entetes]]
+    for l in lignes:
+        data.append([
+            Paragraph(str(l.get("matricule") or ""), styles["Petit"]),
+            Paragraph(str(l.get("prenom") or ""), styles["Petit"]),
+            Paragraph(str(l.get("nom") or ""), styles["Petit"]),
+            Paragraph(str(l.get("ecues") or ""), styles["Petit"]),
+            Paragraph(str(l.get("inscrits") or 0), styles["PetitCentre"]),
+            Paragraph(str(l.get("notes_saisies") or 0), styles["PetitCentre"]),
+            Paragraph(str(l.get("semestre") or ""), styles["Petit"]),
+            Paragraph(str(l.get("session") or ""), styles["PetitCentre"]),
+        ])
+    if len(data) == 1:
+        data.append([Paragraph("Aucune donnée", styles["Petit"])] + [Paragraph("", styles["Petit"])] * 7)
+    table = Table(data, repeatRows=1, colWidths=[2.2*cm, 3.0*cm, 3.0*cm, 9.5*cm, 1.8*cm, 2.0*cm, 3.3*cm, 1.3*cm])
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#1f4e79")),
+        ("TEXTCOLOR", (0,0), (-1,0), colors.white),
+        ("GRID", (0,0), (-1,-1), 0.5, colors.grey),
+        ("FONTSIZE", (0,0), (-1,-1), 7),
+        ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+        ("ROWBACKGROUNDS", (0,1), (-1,-1), [colors.white, colors.HexColor("#f5f7fa")]),
+    ]))
+    elements.append(table)
+    doc.build(elements)
+    tampon.seek(0)
+    return tampon
