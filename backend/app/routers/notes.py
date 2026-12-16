@@ -42,6 +42,7 @@ from ..models import (
 )
 from ..notes_service import (
     MODES_SESSION2,
+    _est_examen,
     _prefixe_et_numero_semestre,
     calculer_et_enregistrer,
     filtrer_inscriptions_niveau_courant,
@@ -4523,16 +4524,18 @@ def _stats_enseignants_notes(
                     }
                 ids_inscriptions = cache_inscrits[cle]
                 total_inscrits += len(ids_inscriptions)
-                eval_ids = [
-                    row[0]
-                    for row in db.query(Evaluation.id)
+                evaluations_examen = [
+                    evaluation
+                    for evaluation in db.query(Evaluation)
                     .filter(
                         Evaluation.ecue_id == ecue.id,
                         Evaluation.semestre_id == semestre.id,
                         Evaluation.session == session,
                     )
                     .all()
+                    if _est_examen(evaluation)
                 ]
+                eval_ids = [e.id for e in evaluations_examen]
                 if eval_ids and ids_inscriptions:
                     total_notes += (
                         db.query(Note)
@@ -4547,9 +4550,9 @@ def _stats_enseignants_notes(
                     "matricule": entree["matricule"],
                     "prenom": entree["prenom"],
                     "nom": entree["nom"],
-                    "ecues": ", ".join([e.code for e in ecues if e.code]),
+                    "ecues": ", ".join([e.nom for e in ecues if e.nom]),
                     "inscrits": total_inscrits,
-                    "notes_saisies": total_notes,
+                    "notes_examen": total_notes,
                     "semestre": semestre.nom,
                     "session": session,
                 }
@@ -4590,13 +4593,13 @@ def exporter_statistiques_enseignants_csv(
     writer = csv.writer(sortie, delimiter=";", lineterminator="\n")
     writer.writerow([
         "Matricule", "Prénom", "Nom", "Liste des ECUE",
-        "Nombre d'étudiants inscrits", "Nombre total de notes saisies",
+        "Nombre d'étudiants inscrits", "Notes Examen",
         "Semestre", "Session",
     ])
     for ligne in lignes:
         writer.writerow([
             ligne["matricule"], ligne["prenom"], ligne["nom"], ligne["ecues"],
-            ligne["inscrits"], ligne["notes_saisies"], ligne["semestre"], ligne["session"],
+            ligne["inscrits"], ligne["notes_examen"], ligne["semestre"], ligne["session"],
         ])
     nom = f"statistiques_enseignants_session{session}.csv"
     return StreamingResponse(
@@ -4649,7 +4652,7 @@ def _pdf_statistiques_enseignants(lignes, annee, session, parite, semestre_id, d
         styles["Normal"],
     ))
     elements.append(Spacer(1, 0.3*cm))
-    entetes = ["Matricule", "Prénom", "Nom", "Liste des ECUE", "Inscrits", "Notes saisies", "Semestre", "Session"]
+    entetes = ["Matricule", "Prénom", "Nom", "Liste des ECUE", "Inscrits", "Notes Examen", "Semestre", "Session"]
     data = [[Paragraph(f"<b>{e}</b>", styles["PetitCentre"]) for e in entetes]]
     for l in lignes:
         data.append([
@@ -4658,13 +4661,13 @@ def _pdf_statistiques_enseignants(lignes, annee, session, parite, semestre_id, d
             Paragraph(str(l.get("nom") or ""), styles["Petit"]),
             Paragraph(str(l.get("ecues") or ""), styles["Petit"]),
             Paragraph(str(l.get("inscrits") or 0), styles["PetitCentre"]),
-            Paragraph(str(l.get("notes_saisies") or 0), styles["PetitCentre"]),
+            Paragraph(str(l.get("notes_examen") or 0), styles["PetitCentre"]),
             Paragraph(str(l.get("semestre") or ""), styles["Petit"]),
             Paragraph(str(l.get("session") or ""), styles["PetitCentre"]),
         ])
     if len(data) == 1:
         data.append([Paragraph("Aucune donnée", styles["Petit"])] + [Paragraph("", styles["Petit"])] * 7)
-    table = Table(data, repeatRows=1, colWidths=[2.2*cm, 3.0*cm, 3.0*cm, 9.5*cm, 1.8*cm, 2.0*cm, 3.3*cm, 1.3*cm])
+    table = Table(data, repeatRows=1, colWidths=[2.2*cm, 2.8*cm, 2.8*cm, 10.5*cm, 1.6*cm, 2.2*cm, 2.8*cm, 1.2*cm])
     table.setStyle(TableStyle([
         ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#1f4e79")),
         ("TEXTCOLOR", (0,0), (-1,0), colors.white),
