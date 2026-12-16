@@ -21,9 +21,13 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
   int? _semestreId;
   int? _filiereId;
   int? _niveauId;
+  int? _ecueId;
   int _session = 1;
   String _typeFiche = 'examen';
   bool _exportEnCours = false;
+  bool _initialise = false;
+  bool _chargementEcues = false;
+  List<Map<String, dynamic>> _ecues = [];
 
   List<String> _annees(AppState app) {
     final valeurs = <String>{
@@ -39,14 +43,58 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
       ? app.semestresTous
       : app.semestres;
 
-  Map<String, dynamic> _parametres() => {
-        'session': _session,
-        'type_fiche': _typeFiche,
+  Map<String, dynamic> _filtres() => {
         if (_annee.isNotEmpty) 'annee': _annee,
         if (_semestreId != null) 'semestre_id': _semestreId,
         if (_filiereId != null) 'filiere_id': _filiereId,
         if (_niveauId != null) 'niveau_id': _niveauId,
       };
+
+  Map<String, dynamic> _parametres() => {
+        ..._filtres(),
+        'session': _session,
+        'type_fiche': _typeFiche,
+        if (_ecueId != null) 'ecue_id': _ecueId,
+      };
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialise) {
+      _initialise = true;
+      _chargerEcues();
+    }
+  }
+
+  Future<void> _chargerEcues() async {
+    final app = context.read<AppState>();
+    setState(() => _chargementEcues = true);
+    try {
+      final liste = await app.api.liste(
+        '/notes/emargements/ecues',
+        _filtres(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _ecues = liste;
+        if (_ecueId != null && !liste.any((e) => e['id'] == _ecueId)) {
+          _ecueId = null;
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _ecues = []);
+    } finally {
+      if (mounted) setState(() => _chargementEcues = false);
+    }
+  }
+
+  void _changerFiltre(void Function() changement) {
+    setState(() {
+      changement();
+      _ecueId = null;
+    });
+    _chargerEcues();
+  }
 
   Future<void> _exporter(String format) async {
     final app = context.read<AppState>();
@@ -117,8 +165,9 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                               child: Text(annee),
                             ),
                         ],
-                        onChanged: (valeur) =>
-                            setState(() => _annee = valeur ?? ''),
+                        onChanged: (valeur) => _changerFiltre(() {
+                          _annee = valeur ?? '';
+                        }),
                       ),
                     ),
                     SizedBox(
@@ -148,18 +197,51 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                               ),
                             ),
                         ],
-                        onChanged: (valeur) =>
-                            setState(() => _semestreId = valeur),
+                        onChanged: (valeur) => _changerFiltre(() {
+                          _semestreId = valeur;
+                        }),
                       ),
                     ),
                     selecteurFiliere(app, _filiereId, (valeur) {
-                      setState(() => _filiereId = valeur);
+                      _changerFiltre(() => _filiereId = valeur);
                     }),
                     selecteurNiveau(
                       app,
                       _niveauId,
-                      (valeur) => setState(() => _niveauId = valeur),
+                      (valeur) => _changerFiltre(() => _niveauId = valeur),
                       tous: true,
+                    ),
+                    SizedBox(
+                      width: 280,
+                      child: DropdownButtonFormField<int?>(
+                        key: ValueKey<int?>(_ecueId),
+                        initialValue:
+                            _ecues.any((e) => e['id'] == _ecueId) ? _ecueId : null,
+                        isExpanded: true,
+                        decoration: InputDecoration(
+                          labelText: _chargementEcues
+                              ? 'ECUE (chargement...)'
+                              : 'ECUE',
+                          isDense: true,
+                        ),
+                        items: [
+                          const DropdownMenuItem<int?>(
+                            value: null,
+                            child: Text('Tous les ECUE'),
+                          ),
+                          for (final ecue in _ecues)
+                            DropdownMenuItem<int?>(
+                              value: ecue['id'] as int,
+                              child: Text(
+                                '${ecue['code']} — ${ecue['nom']}',
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                        ],
+                        onChanged: (valeur) =>
+                            setState(() => _ecueId = valeur),
+                      ),
                     ),
                     selecteurSession(_session, (valeur) {
                       setState(() => _session = valeur ?? 1);
@@ -240,8 +322,9 @@ class _FicheEmargementPageState extends State<FicheEmargementPage> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'L’en-tête du PDF reprend celui des relevés et attestations '
-                  '(logo CIAR, République du Mali, ministère, établissement, département).',
+                  'L’en-tête du PDF est identique pour la session 1 et la '
+                  'session 2 : logo CIAR, Centre d’Intelligence Artificielle '
+                  'et de Robotique du Mali (CIAR-Mali), Département de la Formation.',
                   style: TextStyle(
                     color: AppCouleurs.texteDoux,
                     fontSize: 12.5,
