@@ -2255,6 +2255,23 @@ JOURS_EMARGEMENT = (
 )
 
 
+def _periode_semaine_emargement(lundi, samedi) -> str:
+    """Période lundi → samedi, dans le même format que les emplois du temps."""
+    if not lundi or not samedi:
+        return ""
+    if lundi.year == samedi.year and lundi.month == samedi.month:
+        return f"du {lundi.day} au {samedi.day} {MOIS_FR[samedi.month - 1]} {samedi.year}"
+    if lundi.year == samedi.year:
+        return (
+            f"du {lundi.day} {MOIS_FR[lundi.month - 1]} au "
+            f"{samedi.day} {MOIS_FR[samedi.month - 1]} {samedi.year}"
+        )
+    return (
+        f"du {lundi.day} {MOIS_FR[lundi.month - 1]} {lundi.year} au "
+        f"{samedi.day} {MOIS_FR[samedi.month - 1]} {samedi.year}"
+    )
+
+
 def generer_pdf_emargement_enseignants(
     db: Session,
     ids_semestres: list[int],
@@ -2281,6 +2298,16 @@ def generer_pdf_emargement_enseignants(
         lundi_reference = reference.date_debut + timedelta(
             days=(max(1, semaine) - 1) * 7
         )
+    lundi_affiche = lundi_reference
+    if lundi_affiche is None:
+        for semestre in semestres:
+            if semestre.date_debut:
+                lundi_affiche = semestre.date_debut + timedelta(
+                    days=(max(1, semaine) - 1) * 7
+                )
+                break
+    samedi_affiche = lundi_affiche + timedelta(days=5) if lundi_affiche else None
+    periode_semaine = _periode_semaine_emargement(lundi_affiche, samedi_affiche)
     semaines_locales = {
         semestre.id: _semaine_dans_semestre(semestre, lundi_reference, semaine)
         for semestre in semestres
@@ -2445,6 +2472,7 @@ def generer_pdf_emargement_enseignants(
         Paragraph(
             escape(
                 f"Semaine {semaine}"
+                + (f" : {periode_semaine}" if periode_semaine else "")
                 + (f" — Année universitaire {' · '.join(annees)}" if annees else "")
             ),
             styles["sous_titre"],
