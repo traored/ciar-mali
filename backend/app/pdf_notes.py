@@ -2272,27 +2272,6 @@ def _periode_semaine_emargement(lundi, samedi) -> str:
     )
 
 
-def _cellule_ecues(ecues: list[str], style: ParagraphStyle):
-    """Affiche chaque ECUE sur sa ligne, séparée par un trait horizontal."""
-    if not ecues:
-        return Paragraph("", style)
-    lignes = [[Paragraph(escape(ecue), style)] for ecue in ecues]
-    tableau = Table(lignes, colWidths=[8.0 * cm])
-    commandes = [
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 0),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-        ("TOPPADDING", (0, 0), (-1, -1), 2),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
-    ]
-    for index in range(len(lignes) - 1):
-        commandes.append(
-            ("LINEBELOW", (0, index), (-1, index), 0.4, colors.HexColor("#94a3b8"))
-        )
-    tableau.setStyle(TableStyle(commandes))
-    return tableau
-
-
 def generer_pdf_emargement_enseignants(
     db: Session,
     ids_semestres: list[int],
@@ -2383,6 +2362,19 @@ def generer_pdf_emargement_enseignants(
         elif type_cible == "salle":
             seances = [seance for seance in seances if seance.salle_id == cible_id]
 
+    def _ordre_creneau(libelle: str) -> tuple[int, str]:
+        return (
+            next(
+                (
+                    index
+                    for index, nom in enumerate(JOURS_EMARGEMENT)
+                    if libelle.startswith(nom)
+                ),
+                len(JOURS_EMARGEMENT),
+            ),
+            libelle,
+        )
+
     par_enseignant: dict[int, dict] = {}
     for seance in seances:
         enseignant: Enseignant | None = seance.enseignant
@@ -2394,24 +2386,27 @@ def generer_pdf_emargement_enseignants(
                 "matricule": enseignant.matricule or "",
                 "prenom": enseignant.prenom or "",
                 "nom": enseignant.nom or "",
-                "creneaux": [],
-                "ecues": [],
+                "ecues": {},  # libellé ECUE -> [créneaux]
             },
         )
+        ecue = seance.ecue
+        libelle_ecue = (
+            f"{ecue.code or ''} — {ecue.nom or ''}".strip(" —") if ecue else ""
+        )
+        if not libelle_ecue:
+            libelle_ecue = "—"
+        creneaux = ligne["ecues"].setdefault(libelle_ecue, [])
+
         creneau = seance.creneau
         if creneau:
             libelle_creneau = (
                 f"{JOURS_EMARGEMENT[creneau.jour] if 0 <= creneau.jour < len(JOURS_EMARGEMENT) else creneau.jour} "
                 f"{creneau.debut or ''}-{creneau.fin or ''}"
             ).strip()
-            if libelle_creneau and libelle_creneau not in ligne["creneaux"]:
-                ligne["creneaux"].append(libelle_creneau)
-
-        ecue = seance.ecue
-        if ecue:
-            libelle = f"{ecue.code or ''} — {ecue.nom or ''}".strip(" —")
-            if libelle and libelle not in ligne["ecues"]:
-                ligne["ecues"].append(libelle)
+            if libelle_creneau and libelle_creneau not in creneaux:
+                creneaux.append(libelle_creneau)
+        elif not creneaux:
+            creneaux.append("")
 
     lignes = sorted(
         par_enseignant.values(),
@@ -2422,16 +2417,11 @@ def generer_pdf_emargement_enseignants(
         ),
     )
     for ligne in lignes:
-        ligne["creneaux"].sort(
-            key=lambda texte: (
-                next(
-                    (i for i, nom in enumerate(JOURS_EMARGEMENT) if texte.startswith(nom)),
-                    len(JOURS_EMARGEMENT),
-                ),
-                texte,
-            )
-        )
-        ligne["ecues"] = ligne.pop("ecues")
+        blocs = []
+        for libelle_ecue, creneaux in ligne.pop("ecues").items():
+            creneaux = sorted(creneaux, key=_ordre_creneau)
+            blocs.append({"ecue": libelle_ecue, "creneaux": creneaux or [""]})
+        ligne["blocs"] = blocs
 
     annees: list[str] = []
     libelles_semaines: list[str] = []
@@ -2534,34 +2524,44 @@ def generer_pdf_emargement_enseignants(
     data = [[Paragraph(f"<b>{e}</b>", entete_colonne) for e in entetes]]
     fusions = []
     couleurs = []
+    lignes_separateur_ecue = []
     numero_ligne = 1
     for index, ligne in enumerate(lignes, start=1):
-        creneaux = ligne["creneaux"] or [""]
-        debut = numero_ligne
-        for position, creneau in enumerate(creneaux):
-            data.append([
-                Paragraph(str(index) if position == 0 else "", styles["cellule_centre"]),
-                Paragraph(escape(ligne["matricule"]) if position == 0 else "", styles["cellule"]),
-                Paragraph(escape(ligne["prenom"]) if position == 0 else "", styles["cellule"]),
-                Paragraph(escape(ligne["nom"]) if position == 0 else "", styles["cellule"]),
-                (
-                    _cellule_ecues(ligne["ecues"], styles["cellule"])
-                    if position == 0
-                    else Paragraph("", styles["cellule"])
-                ),
-                Paragraph(escape(creneau), styles["cellule"]),
-                Paragraph("&nbsp;", styles["cellule"]),
-            ])
-            couleurs.append(
-                colors.white if index % 2 else colors.HexColor("#f8fafc")
-            )
-            numero_ligne += 1
-        fin = numero_ligne - 1
-        if fin > debut:
-            # L'identité de l'enseignant reste sur une seule cellule : seules
-            # les colonnes Créneau et Emargement sont fractionnées.
-            for colonne in range(5):
-                fusions.append(("SPAN", (colonne, debut), (colonne, fin)))
+        blocs = ligne["blocs"] or [{"ecue": "", "creneaux": [""]}]
+        debut_enseignant = numero_ligne
+        for indice_bloc, bloc in enumerate(blocs):
+            creneaux = bloc["creneaux"] or [""]
+            debut_bloc = numero_ligne
+            for position, creneau in enumerate(creneaux):
+                premiere_ligne_enseignant = numero_ligne == debut_enseignant
+                data.append([
+                    Paragraph(str(index) if premiere_ligne_enseignant else "", styles["cellule_centre"]),
+                    Paragraph(escape(ligne["matricule"]) if premiere_ligne_enseignant else "", styles["cellule"]),
+                    Paragraph(escape(ligne["prenom"]) if premiere_ligne_enseignant else "", styles["cellule"]),
+                    Paragraph(escape(ligne["nom"]) if premiere_ligne_enseignant else "", styles["cellule"]),
+                    Paragraph(
+                        escape(bloc["ecue"]) if position == 0 else "",
+                        styles["cellule_centre"],
+                    ),
+                    Paragraph(escape(creneau), styles["cellule"]),
+                    Paragraph("&nbsp;", styles["cellule"]),
+                ])
+                couleurs.append(
+                    colors.white if index % 2 else colors.HexColor("#f8fafc")
+                )
+                numero_ligne += 1
+            fin_bloc = numero_ligne - 1
+            if fin_bloc > debut_bloc:
+                # L'ECUE est centré et occupe toutes les lignes de ses créneaux.
+                fusions.append(("SPAN", (4, debut_bloc), (4, fin_bloc)))
+            if indice_bloc < len(blocs) - 1:
+                # Séparateur continu sous le dernier créneau de l'ECUE.
+                lignes_separateur_ecue.append(fin_bloc)
+        fin_enseignant = numero_ligne - 1
+        if fin_enseignant > debut_enseignant:
+            # Identité de l'enseignant fusionnée sur tous ses créneaux.
+            for colonne in range(4):
+                fusions.append(("SPAN", (colonne, debut_enseignant), (colonne, fin_enseignant)))
     if len(data) == 1:
         data.append(
             [Paragraph("—", styles["cellule_centre"])]
@@ -2592,6 +2592,21 @@ def generer_pdf_emargement_enseignants(
     style.extend(
         ("BACKGROUND", (0, position), (-1, position), couleur)
         for position, couleur in enumerate(couleurs, start=1)
+    )
+    # Pas de ligne horizontale à l'intérieur d'un ECUE fusionné (sinon la
+    # cellule ECUE serait coupée entre ses créneaux). La séparation entre ECUE
+    # différents reste visible (ligne de grille / renfort ci-dessous).
+    for debut, fin in (
+        (cmd[1][1], cmd[2][1])
+        for cmd in fusions
+        if cmd[0] == "SPAN" and cmd[1][0] == 4
+    ):
+        for ligne in range(debut, fin):
+            couleur = couleurs[ligne - 1] if 0 < ligne <= len(couleurs) else colors.white
+            style.append(("LINEBELOW", (4, ligne), (4, ligne), 0.5, couleur))
+    style.extend(
+        ("LINEBELOW", (4, ligne), (4, ligne), 0.75, colors.HexColor("#64748b"))
+        for ligne in lignes_separateur_ecue
     )
     table.setStyle(TableStyle(style))
     elements.append(table)
