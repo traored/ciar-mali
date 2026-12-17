@@ -2250,6 +2250,11 @@ def _semaine_dans_semestre(
     return max(1, min(decalage // 7 + 1, total))
 
 
+JOURS_EMARGEMENT = (
+    "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi",
+)
+
+
 def generer_pdf_emargement_enseignants(
     db: Session,
     ids_semestres: list[int],
@@ -2285,6 +2290,7 @@ def generer_pdf_emargement_enseignants(
         db.query(Seance)
         .options(
             selectinload(Seance.enseignant),
+            selectinload(Seance.creneau),
             selectinload(Seance.groupes).selectinload(Groupe.niveau).selectinload(Niveau.filiere),
             selectinload(Seance.ecue).selectinload(ECUE.ue).selectinload(UE.niveau).selectinload(Niveau.filiere),
             selectinload(Seance.ecue).selectinload(ECUE.ue).selectinload(UE.niveaux).selectinload(Niveau.filiere),
@@ -2312,11 +2318,21 @@ def generer_pdf_emargement_enseignants(
                 "matricule": enseignant.matricule or "",
                 "prenom": enseignant.prenom or "",
                 "nom": enseignant.nom or "",
+                "creneaux": [],
                 "ecues": [],
                 "filieres": [],
                 "niveaux": [],
             },
         )
+        creneau = seance.creneau
+        if creneau:
+            libelle_creneau = (
+                f"{JOURS_EMARGEMENT[creneau.jour] if 0 <= creneau.jour < len(JOURS_EMARGEMENT) else creneau.jour} "
+                f"{creneau.debut or ''}-{creneau.fin or ''}"
+            ).strip()
+            if libelle_creneau and libelle_creneau not in ligne["creneaux"]:
+                ligne["creneaux"].append(libelle_creneau)
+
         ecue = seance.ecue
         if ecue:
             libelle = f"{ecue.code or ''} — {ecue.nom or ''}".strip(" —")
@@ -2353,6 +2369,16 @@ def generer_pdf_emargement_enseignants(
         ),
     )
     for ligne in lignes:
+        ligne["creneaux"].sort(
+            key=lambda texte: (
+                next(
+                    (i for i, nom in enumerate(JOURS_EMARGEMENT) if texte.startswith(nom)),
+                    len(JOURS_EMARGEMENT),
+                ),
+                texte,
+            )
+        )
+        ligne["creneau"] = ", ".join(ligne.pop("creneaux"))
         ligne["ecue"] = ", ".join(ligne.pop("ecues"))
         ligne["filiere"] = ", ".join(ligne.pop("filieres"))
         ligne["niveau"] = ", ".join(ligne.pop("niveaux"))
@@ -2425,15 +2451,15 @@ def generer_pdf_emargement_enseignants(
             styles["sous_titre"],
         ),
         Paragraph(
-            escape("Tous niveaux — " + " ; ".join(libelles_semaines)),
+            escape(" ; ".join(libelles_semaines)),
             mini_ens,
         ),
         Spacer(1, 0.25 * cm),
     ])
 
     entetes = [
-        "N°", "Matricule", "Prénom", "Nom", "ECUE", "Filière", "Niveau",
-        "Emargement",
+        "N°", "Matricule", "Prénom", "Nom", "Créneau", "ECUE", "Filière",
+        "Niveau", "Emargement",
     ]
     data = [[Paragraph(f"<b>{e}</b>", entete_colonne) for e in entetes]]
     for index, ligne in enumerate(lignes, start=1):
@@ -2442,6 +2468,7 @@ def generer_pdf_emargement_enseignants(
             Paragraph(escape(ligne["matricule"]), styles["cellule"]),
             Paragraph(escape(ligne["prenom"]), styles["cellule"]),
             Paragraph(escape(ligne["nom"]), styles["cellule"]),
+            Paragraph(escape(ligne["creneau"]), styles["cellule"]),
             Paragraph(escape(ligne["ecue"]), styles["cellule"]),
             Paragraph(escape(ligne["filiere"]), styles["cellule"]),
             Paragraph(escape(ligne["niveau"]), styles["cellule"]),
@@ -2451,15 +2478,15 @@ def generer_pdf_emargement_enseignants(
         data.append(
             [Paragraph("—", styles["cellule_centre"])]
             + [Paragraph("Aucun enseignant programmé", styles["cellule"])]
-            + [Paragraph("", styles["cellule"])] * 6
+            + [Paragraph("", styles["cellule"])] * 7
         )
 
     table = Table(
         data,
         repeatRows=1,
         colWidths=[
-            0.8 * cm, 2.8 * cm, 2.5 * cm, 2.5 * cm,
-            7.0 * cm, 3.6 * cm, 2.8 * cm, 4.0 * cm,
+            0.7 * cm, 2.6 * cm, 2.3 * cm, 2.3 * cm, 3.0 * cm,
+            5.5 * cm, 3.0 * cm, 2.4 * cm, 3.4 * cm,
         ],
     )
     table.setStyle(TableStyle([
@@ -2476,7 +2503,7 @@ def generer_pdf_emargement_enseignants(
     elements.append(table)
     elements.append(Spacer(1, 0.35 * cm))
     elements.append(Paragraph(
-        f"<i>Nombre d'enseignants : {len(lignes)} &nbsp;|&nbsp; Tous niveaux</i>",
+        f"<i>Nombre d'enseignants : {len(lignes)}</i>",
         styles["cellule"],
     ))
     doc.build(elements, onFirstPage=_pied_de_page, onLaterPages=_pied_de_page)
