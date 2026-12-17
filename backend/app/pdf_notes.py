@@ -2272,6 +2272,27 @@ def _periode_semaine_emargement(lundi, samedi) -> str:
     )
 
 
+def _cellule_ecues(ecues: list[str], style: ParagraphStyle):
+    """Affiche chaque ECUE sur sa ligne, séparée par un trait horizontal."""
+    if not ecues:
+        return Paragraph("", style)
+    lignes = [[Paragraph(escape(ecue), style)] for ecue in ecues]
+    tableau = Table(lignes, colWidths=[8.0 * cm])
+    commandes = [
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 2),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+    ]
+    for index in range(len(lignes) - 1):
+        commandes.append(
+            ("LINEBELOW", (0, index), (-1, index), 0.4, colors.HexColor("#94a3b8"))
+        )
+    tableau.setStyle(TableStyle(commandes))
+    return tableau
+
+
 def generer_pdf_emargement_enseignants(
     db: Session,
     ids_semestres: list[int],
@@ -2410,9 +2431,7 @@ def generer_pdf_emargement_enseignants(
                 texte,
             )
         )
-        # Un ECUE par ligne dans la cellule (la virgule rendait la lecture
-        # difficile quand un enseignant a plusieurs ECUE sur la semaine).
-        ligne["ecue"] = "<br/>".join(escape(ecue) for ecue in ligne.pop("ecues"))
+        ligne["ecues"] = ligne.pop("ecues")
 
     annees: list[str] = []
     libelles_semaines: list[str] = []
@@ -2525,7 +2544,11 @@ def generer_pdf_emargement_enseignants(
                 Paragraph(escape(ligne["matricule"]) if position == 0 else "", styles["cellule"]),
                 Paragraph(escape(ligne["prenom"]) if position == 0 else "", styles["cellule"]),
                 Paragraph(escape(ligne["nom"]) if position == 0 else "", styles["cellule"]),
-                Paragraph(ligne["ecue"] if position == 0 else "", styles["cellule"]),
+                (
+                    _cellule_ecues(ligne["ecues"], styles["cellule"])
+                    if position == 0
+                    else Paragraph("", styles["cellule"])
+                ),
                 Paragraph(escape(creneau), styles["cellule"]),
                 Paragraph("&nbsp;", styles["cellule"]),
             ])
