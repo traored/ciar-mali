@@ -2395,7 +2395,18 @@ def generer_pdf_emargement_enseignants(
         )
         if not libelle_ecue:
             libelle_ecue = "—"
-        creneaux = ligne["ecues"].setdefault(libelle_ecue, [])
+        bloc = ligne["ecues"].setdefault(
+            libelle_ecue, {"creneaux": [], "types": [], "groupes": []}
+        )
+        creneaux = bloc["creneaux"]
+
+        type_seance = (seance.type_seance or "").strip()
+        if type_seance and type_seance not in bloc["types"]:
+            bloc["types"].append(type_seance)
+        for groupe in seance.groupes or []:
+            nom_groupe = (groupe.nom or "").strip()
+            if nom_groupe and nom_groupe not in bloc["groupes"]:
+                bloc["groupes"].append(nom_groupe)
 
         creneau = seance.creneau
         if creneau:
@@ -2418,9 +2429,13 @@ def generer_pdf_emargement_enseignants(
     )
     for ligne in lignes:
         blocs = []
-        for libelle_ecue, creneaux in ligne.pop("ecues").items():
-            creneaux = sorted(creneaux, key=_ordre_creneau)
-            blocs.append({"ecue": libelle_ecue, "creneaux": creneaux or [""]})
+        for libelle_ecue, details in ligne.pop("ecues").items():
+            creneaux = sorted(details["creneaux"], key=_ordre_creneau)
+            meta = details["types"] + details["groupes"]
+            libelle = libelle_ecue
+            if meta:
+                libelle = f"{libelle_ecue} ({', '.join(meta)})"
+            blocs.append({"ecue": libelle, "creneaux": creneaux or [""]})
         ligne["blocs"] = blocs
 
     annees: list[str] = []
