@@ -20,7 +20,12 @@ from ..pdf_export import (
     generer_pdf_heures,
     generer_pdf_rapport_activites,
 )
-from ..security import admin_ou_gestionnaire, enseignant_seul, utilisateur_courant
+from ..security import (
+    admin_gestionnaire_superviseur,
+    admin_ou_gestionnaire,
+    enseignant_seul,
+    utilisateur_courant,
+)
 
 router = APIRouter(prefix="/api/export", tags=["exports"])
 
@@ -56,9 +61,12 @@ def export_emargement_enseignants(
         description="Semestre de référence de la semaine civile (vue par parité)",
     ),
     db: Session = Depends(get_db),
-    _utilisateur=Depends(admin_ou_gestionnaire),
+    _utilisateur=Depends(admin_gestionnaire_superviseur),
 ):
-    """Liste des enseignants programmés sur la semaine, tous niveaux."""
+    """Liste des enseignants programmés sur la semaine.
+
+    Réservé aux administrateurs, gestionnaires et superviseurs.
+    """
     try:
         tampon, nom = generer_pdf_emargement_enseignants(
             db, semestre_id, semaine, semestre_reference
