@@ -2408,9 +2408,15 @@ def generer_pdf_emargement_enseignants(
         "dep_ens", parent=styles["departement"], fontSize=10, leading=12,
         alignment=1, spaceAfter=2, textColor=colors.HexColor("#334155"),
     )
+    periode_ens = ParagraphStyle(
+        "periode_ens", parent=getSampleStyleSheet()["Normal"],
+        fontName="Helvetica-Bold", fontSize=11, leading=14,
+        alignment=1, textColor=TEXTE, spaceAfter=3,
+    )
     mini_ens = ParagraphStyle(
-        "mini_ens", parent=getSampleStyleSheet()["Normal"], fontSize=7.2,
-        leading=9, alignment=1, textColor=colors.HexColor("#475569"),
+        "mini_ens", parent=getSampleStyleSheet()["Normal"],
+        fontName="Helvetica-Bold", fontSize=9.5, leading=12,
+        alignment=1, textColor=colors.HexColor("#334155"),
         spaceAfter=1,
     )
     entete_colonne = ParagraphStyle(
@@ -2453,7 +2459,7 @@ def generer_pdf_emargement_enseignants(
                 + (f" : {periode_semaine}" if periode_semaine else "")
                 + (f" — Année universitaire {' · '.join(annees)}" if annees else "")
             ),
-            styles["sous_titre"],
+            periode_ens,
         ),
         Paragraph(
             escape(" ; ".join(libelles_semaines)),
