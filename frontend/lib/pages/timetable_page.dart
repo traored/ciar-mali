@@ -448,12 +448,41 @@ class _TimetablePageState extends State<TimetablePage> {
       }
       return;
     }
+
+    // Filière et niveau affichés en haut du PDF : ceux de la cible choisie
+    // dans l'écran (niveau, ou niveau du groupe sélectionné).
+    int? niveauId;
+    if (_mode == 'niveau') {
+      niveauId = _cibleId;
+    } else if (_mode == 'groupe') {
+      for (final element in app.groupes) {
+        if (element['id'] == _cibleId) {
+          niveauId = element['niveau_id'] as int?;
+          break;
+        }
+      }
+    }
+    Map<String, dynamic>? niveauSelectionne;
+    for (final element in app.niveaux) {
+      if (element['id'] == niveauId) {
+        niveauSelectionne = element;
+        break;
+      }
+    }
+    final filiereId = niveauSelectionne?['filiere_id'] as int?;
+    final libelleFiliere =
+        filiereId == null ? null : app.libelleFiliere(filiereId);
+    final libelleNiveau =
+        niveauSelectionne == null ? null : app.libelleNiveau(niveauId);
+
     setState(() => _emargementEnCours = true);
     try {
       final octets = await app.api.octets('/export/emargement-enseignants', {
         'semestre_id': semestres,
         'semaine': app.semaine,
         if (groupe) 'semestre_reference': _semestreReference(app)?['id'],
+        if (libelleFiliere != null) 'filiere': libelleFiliere,
+        if (libelleNiveau != null) 'niveau': libelleNiveau,
       });
       telechargerOctets(
         octets,
