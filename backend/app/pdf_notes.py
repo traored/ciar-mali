@@ -2378,7 +2378,6 @@ def generer_pdf_emargement_enseignants(
                 texte,
             )
         )
-        ligne["creneau"] = ", ".join(ligne.pop("creneaux"))
         ligne["ecue"] = ", ".join(ligne.pop("ecues"))
         ligne["filiere"] = ", ".join(ligne.pop("filieres"))
         ligne["niveau"] = ", ".join(ligne.pop("niveaux"))
@@ -2458,48 +2457,70 @@ def generer_pdf_emargement_enseignants(
     ])
 
     entetes = [
-        "N°", "Matricule", "Prénom", "Nom", "Créneau", "ECUE", "Filière",
-        "Niveau", "Emargement",
+        "N°", "Matricule", "Prénom", "Nom", "ECUE", "Filière", "Niveau",
+        "Créneau", "Emargement",
     ]
     data = [[Paragraph(f"<b>{e}</b>", entete_colonne) for e in entetes]]
+    fusions = []
+    couleurs = []
+    numero_ligne = 1
     for index, ligne in enumerate(lignes, start=1):
-        data.append([
-            Paragraph(str(index), styles["cellule_centre"]),
-            Paragraph(escape(ligne["matricule"]), styles["cellule"]),
-            Paragraph(escape(ligne["prenom"]), styles["cellule"]),
-            Paragraph(escape(ligne["nom"]), styles["cellule"]),
-            Paragraph(escape(ligne["creneau"]), styles["cellule"]),
-            Paragraph(escape(ligne["ecue"]), styles["cellule"]),
-            Paragraph(escape(ligne["filiere"]), styles["cellule"]),
-            Paragraph(escape(ligne["niveau"]), styles["cellule"]),
-            Paragraph("&nbsp;", styles["cellule"]),
-        ])
+        creneaux = ligne["creneaux"] or [""]
+        debut = numero_ligne
+        for position, creneau in enumerate(creneaux):
+            data.append([
+                Paragraph(str(index) if position == 0 else "", styles["cellule_centre"]),
+                Paragraph(escape(ligne["matricule"]) if position == 0 else "", styles["cellule"]),
+                Paragraph(escape(ligne["prenom"]) if position == 0 else "", styles["cellule"]),
+                Paragraph(escape(ligne["nom"]) if position == 0 else "", styles["cellule"]),
+                Paragraph(escape(ligne["ecue"]) if position == 0 else "", styles["cellule"]),
+                Paragraph(escape(ligne["filiere"]) if position == 0 else "", styles["cellule"]),
+                Paragraph(escape(ligne["niveau"]) if position == 0 else "", styles["cellule"]),
+                Paragraph(escape(creneau), styles["cellule"]),
+                Paragraph("&nbsp;", styles["cellule"]),
+            ])
+            couleurs.append(
+                colors.white if index % 2 else colors.HexColor("#f8fafc")
+            )
+            numero_ligne += 1
+        fin = numero_ligne - 1
+        if fin > debut:
+            # L'identité de l'enseignant reste sur une seule cellule : seules
+            # les colonnes Créneau et Emargement sont fractionnées.
+            for colonne in range(7):
+                fusions.append(("SPAN", (colonne, debut), (colonne, fin)))
     if len(data) == 1:
         data.append(
             [Paragraph("—", styles["cellule_centre"])]
             + [Paragraph("Aucun enseignant programmé", styles["cellule"])]
             + [Paragraph("", styles["cellule"])] * 7
         )
+        couleurs.append(colors.white)
 
     table = Table(
         data,
         repeatRows=1,
         colWidths=[
-            0.7 * cm, 2.6 * cm, 2.3 * cm, 2.3 * cm, 3.0 * cm,
-            5.5 * cm, 3.0 * cm, 2.4 * cm, 3.4 * cm,
+            0.7 * cm, 2.6 * cm, 2.3 * cm, 2.3 * cm,
+            5.5 * cm, 3.0 * cm, 2.4 * cm, 3.0 * cm, 3.4 * cm,
         ],
     )
-    table.setStyle(TableStyle([
+    style = [
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#dbe3ef")),
         ("TEXTCOLOR", (0, 0), (-1, 0), BLEU),
         ("FONTSIZE", (0, 0), (-1, -1), 7.5),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#94a3b8")),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
         ("TOPPADDING", (0, 0), (-1, -1), 3),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-        ("MINROWHEIGHT", (0, 1), (-1, -1), 0.7 * cm),
-    ]))
+        ("MINROWHEIGHT", (0, 1), (-1, -1), 0.6 * cm),
+    ]
+    style.extend(fusions)
+    style.extend(
+        ("BACKGROUND", (0, position), (-1, position), couleur)
+        for position, couleur in enumerate(couleurs, start=1)
+    )
+    table.setStyle(TableStyle(style))
     elements.append(table)
     elements.append(Spacer(1, 0.35 * cm))
     elements.append(Paragraph(
