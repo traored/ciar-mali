@@ -60,6 +60,8 @@ def export_emargement_enseignants(
         None,
         description="Semestre de référence de la semaine civile (vue par parité)",
     ),
+    filiere: str | None = Query(None, description="Filière sélectionnée dans l'écran"),
+    niveau: str | None = Query(None, description="Niveau sélectionné dans l'écran"),
     db: Session = Depends(get_db),
     _utilisateur=Depends(admin_gestionnaire_superviseur),
 ):
@@ -69,7 +71,7 @@ def export_emargement_enseignants(
     """
     try:
         tampon, nom = generer_pdf_emargement_enseignants(
-            db, semestre_id, semaine, semestre_reference
+            db, semestre_id, semaine, semestre_reference, filiere, niveau
         )
     except ValueError as exc:
         raise HTTPException(404, str(exc))

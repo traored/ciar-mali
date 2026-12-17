@@ -2277,12 +2277,15 @@ def generer_pdf_emargement_enseignants(
     ids_semestres: list[int],
     semaine: int,
     reference_id: int | None = None,
+    filiere: str | None = None,
+    niveau: str | None = None,
 ) -> tuple[BytesIO, str]:
     """Fiche d'émargement des enseignants programmés sur une semaine.
 
-    Tous les niveaux sont inclus : aucun filtre de cible ni de niveau n'est
-    appliqué. Une seule ligne par enseignant, avec ses ECUE, filières et
-    niveaux agrégés.
+    Tous les niveaux sont inclus : aucun filtre n'est appliqué. Les paramètres
+    ``filiere`` et ``niveau`` (sélection de l'écran) sont uniquement affichés
+    en haut du tableau. Une ligne d'émargement par créneau, avec l'identité
+    de l'enseignant fusionnée sur les colonnes communes.
     """
     semestres = (
         db.query(Semestre).filter(Semestre.id.in_(ids_semestres)).all()
@@ -2347,8 +2350,6 @@ def generer_pdf_emargement_enseignants(
                 "nom": enseignant.nom or "",
                 "creneaux": [],
                 "ecues": [],
-                "filieres": [],
-                "niveaux": [],
             },
         )
         creneau = seance.creneau
@@ -2365,27 +2366,6 @@ def generer_pdf_emargement_enseignants(
             libelle = f"{ecue.code or ''} — {ecue.nom or ''}".strip(" —")
             if libelle and libelle not in ligne["ecues"]:
                 ligne["ecues"].append(libelle)
-
-        niveaux: list[Niveau] = []
-        for groupe in seance.groupes or []:
-            if groupe.niveau is not None:
-                niveaux.append(groupe.niveau)
-        if not niveaux and ecue and ecue.ue:
-            if ecue.ue.niveau is not None:
-                niveaux.append(ecue.ue.niveau)
-            niveaux.extend(ecue.ue.niveaux or [])
-        vus: set[int] = set()
-        for niveau in niveaux:
-            if not niveau or niveau.id in vus:
-                continue
-            vus.add(niveau.id)
-            if niveau.nom and niveau.nom not in ligne["niveaux"]:
-                ligne["niveaux"].append(niveau.nom)
-            filiere = niveau.filiere
-            if filiere:
-                libelle_filiere = f"{filiere.code or ''} — {filiere.nom or ''}".strip(" —")
-                if libelle_filiere and libelle_filiere not in ligne["filieres"]:
-                    ligne["filieres"].append(libelle_filiere)
 
     lignes = sorted(
         par_enseignant.values(),
@@ -2406,8 +2386,6 @@ def generer_pdf_emargement_enseignants(
             )
         )
         ligne["ecue"] = ", ".join(ligne.pop("ecues"))
-        ligne["filiere"] = ", ".join(ligne.pop("filieres"))
-        ligne["niveau"] = ", ".join(ligne.pop("niveaux"))
 
     annees: list[str] = []
     libelles_semaines: list[str] = []
@@ -2481,12 +2459,25 @@ def generer_pdf_emargement_enseignants(
             escape(" ; ".join(libelles_semaines)),
             mini_ens,
         ),
+    ])
+    selections = [
+        texte
+        for texte in (
+            f"Filière : {filiere}" if filiere else "",
+            f"Niveau : {niveau}" if niveau else "",
+        )
+        if texte
+    ]
+    if selections:
+        elements.append(
+            Paragraph(escape("  |  ".join(selections)), mini_ens)
+        )
+    elements.extend([
         Spacer(1, 0.25 * cm),
     ])
 
     entetes = [
-        "N°", "Matricule", "Prénom", "Nom", "ECUE", "Filière", "Niveau",
-        "Créneau", "Emargement",
+        "N°", "Matricule", "Prénom", "Nom", "ECUE", "Créneau", "Emargement",
     ]
     data = [[Paragraph(f"<b>{e}</b>", entete_colonne) for e in entetes]]
     fusions = []
@@ -2502,8 +2493,6 @@ def generer_pdf_emargement_enseignants(
                 Paragraph(escape(ligne["prenom"]) if position == 0 else "", styles["cellule"]),
                 Paragraph(escape(ligne["nom"]) if position == 0 else "", styles["cellule"]),
                 Paragraph(escape(ligne["ecue"]) if position == 0 else "", styles["cellule"]),
-                Paragraph(escape(ligne["filiere"]) if position == 0 else "", styles["cellule"]),
-                Paragraph(escape(ligne["niveau"]) if position == 0 else "", styles["cellule"]),
                 Paragraph(escape(creneau), styles["cellule"]),
                 Paragraph("&nbsp;", styles["cellule"]),
             ])
@@ -2515,13 +2504,13 @@ def generer_pdf_emargement_enseignants(
         if fin > debut:
             # L'identité de l'enseignant reste sur une seule cellule : seules
             # les colonnes Créneau et Emargement sont fractionnées.
-            for colonne in range(7):
+            for colonne in range(5):
                 fusions.append(("SPAN", (colonne, debut), (colonne, fin)))
     if len(data) == 1:
         data.append(
             [Paragraph("—", styles["cellule_centre"])]
             + [Paragraph("Aucun enseignant programmé", styles["cellule"])]
-            + [Paragraph("", styles["cellule"])] * 7
+            + [Paragraph("", styles["cellule"])] * 5
         )
         couleurs.append(colors.white)
 
@@ -2529,8 +2518,8 @@ def generer_pdf_emargement_enseignants(
         data,
         repeatRows=1,
         colWidths=[
-            0.7 * cm, 2.6 * cm, 2.3 * cm, 2.3 * cm,
-            5.5 * cm, 3.0 * cm, 2.4 * cm, 3.0 * cm, 3.4 * cm,
+            0.8 * cm, 2.8 * cm, 2.5 * cm, 2.5 * cm,
+            8.5 * cm, 4.2 * cm, 5.0 * cm,
         ],
     )
     style = [
