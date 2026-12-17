@@ -2279,13 +2279,16 @@ def generer_pdf_emargement_enseignants(
     reference_id: int | None = None,
     filiere: str | None = None,
     niveau: str | None = None,
+    type_cible: str = "global",
+    cible_id: int | None = None,
 ) -> tuple[BytesIO, str]:
     """Fiche d'émargement des enseignants programmés sur une semaine.
 
-    Tous les niveaux sont inclus : aucun filtre n'est appliqué. Les paramètres
-    ``filiere`` et ``niveau`` (sélection de l'écran) sont uniquement affichés
-    en haut du tableau. Une ligne d'émargement par créneau, avec l'identité
-    de l'enseignant fusionnée sur les colonnes communes.
+    Les séances sont restreintes au filtre actif de l'emploi du temps
+    (``type_cible`` / ``cible_id``), comme sur l'écran. Les paramètres
+    ``filiere`` et ``niveau`` (sélection de l'écran) sont affichés en haut du
+    tableau. Une ligne d'émargement par créneau, avec l'identité de
+    l'enseignant fusionnée sur les colonnes communes.
     """
     semestres = (
         db.query(Semestre).filter(Semestre.id.in_(ids_semestres)).all()
@@ -2336,6 +2339,28 @@ def generer_pdf_emargement_enseignants(
         for seance in seances
         if seance.semaine == semaines_locales.get(seance.semestre_id)
     ]
+
+    # Même filtrage que le tableau de bord : par niveau (groupes du niveau),
+    # groupe, enseignant ou salle. En vue globale, toutes les séances restent.
+    if cible_id is not None:
+        if type_cible == "niveau":
+            seances = [
+                seance
+                for seance in seances
+                if any(groupe.niveau_id == cible_id for groupe in seance.groupes)
+            ]
+        elif type_cible == "groupe":
+            seances = [
+                seance
+                for seance in seances
+                if any(groupe.id == cible_id for groupe in seance.groupes)
+            ]
+        elif type_cible == "enseignant":
+            seances = [
+                seance for seance in seances if seance.enseignant_id == cible_id
+            ]
+        elif type_cible == "salle":
+            seances = [seance for seance in seances if seance.salle_id == cible_id]
 
     par_enseignant: dict[int, dict] = {}
     for seance in seances:

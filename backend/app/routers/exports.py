@@ -62,16 +62,28 @@ def export_emargement_enseignants(
     ),
     filiere: str | None = Query(None, description="Filière sélectionnée dans l'écran"),
     niveau: str | None = Query(None, description="Niveau sélectionné dans l'écran"),
+    type_cible: str = Query(
+        "global", alias="type", description="Filtre actif de l'emploi du temps"
+    ),
+    cible_id: int | None = Query(None, description="Identifiant de la cible filtrée"),
     db: Session = Depends(get_db),
     _utilisateur=Depends(admin_gestionnaire_superviseur),
 ):
     """Liste des enseignants programmés sur la semaine.
 
-    Réservé aux administrateurs, gestionnaires et superviseurs.
+    Les séances sont filtrées comme dans l'emploi du temps affiché. Réservé
+    aux administrateurs, gestionnaires et superviseurs.
     """
     try:
         tampon, nom = generer_pdf_emargement_enseignants(
-            db, semestre_id, semaine, semestre_reference, filiere, niveau
+            db,
+            semestre_id,
+            semaine,
+            semestre_reference,
+            filiere,
+            niveau,
+            type_cible,
+            cible_id,
         )
     except ValueError as exc:
         raise HTTPException(404, str(exc))
