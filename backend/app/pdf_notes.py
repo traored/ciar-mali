@@ -1,6 +1,6 @@
 """Génération des PDF de notes : relevés, PV de délibération et attestations."""
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
@@ -22,10 +22,21 @@ from reportlab.platypus import (
     Table,
     TableStyle,
 )
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from .config import APP_BASE_URL
-from .models import DiplomeDelivre, Etudiant, Inscription, Niveau, Semestre
+from .models import (
+    DiplomeDelivre,
+    ECUE,
+    Enseignant,
+    Etudiant,
+    Groupe,
+    Inscription,
+    Niveau,
+    Seance,
+    Semestre,
+    UE,
+)
 from .notes_service import (
     LIEU_SIGNATURE_DEFAUT,
     libelle_signataire,
@@ -2226,6 +2237,253 @@ def generer_docx_attestation_charges(db: Session, detail: dict, annee: str, pari
     slug = re.sub(r"[^A-Za-z0-9_-]+", "_", nom_complet).strip("_") or "enseignant"
     an_slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(annee)).strip("_") or "annee"
     return tampon, f"attestation_charges_{slug}_{an_slug}.docx"
+
+
+def _semaine_dans_semestre(
+    semestre: Semestre, lundi_reference, semaine_defaut: int
+) -> int:
+    """Semaine locale d'un semestre recouvrant la semaine civile affichée."""
+    total = max(1, int(semestre.semaines or 1))
+    if lundi_reference is None or not semestre.date_debut:
+        return max(1, min(max(1, semaine_defaut), total))
+    decalage = (lundi_reference - semestre.date_debut).days
+    return max(1, min(decalage // 7 + 1, total))
+
+
+def generer_pdf_emargement_enseignants(
+    db: Session,
+    ids_semestres: list[int],
+    semaine: int,
+    reference_id: int | None = None,
+) -> tuple[BytesIO, str]:
+    """Fiche d'émargement des enseignants programmés sur une semaine.
+
+    Tous les niveaux sont inclus : aucun filtre de cible ni de niveau n'est
+    appliqué. Une seule ligne par enseignant, avec ses ECUE, filières et
+    niveaux agrégés.
+    """
+    semestres = (
+        db.query(Semestre).filter(Semestre.id.in_(ids_semestres)).all()
+        if ids_semestres
+        else []
+    )
+    if not semestres:
+        raise ValueError("Semestre introuvable")
+    par_id = {semestre.id: semestre for semestre in semestres}
+    reference = par_id.get(reference_id) if reference_id else None
+    lundi_reference = None
+    if reference and reference.date_debut:
+        lundi_reference = reference.date_debut + timedelta(
+            days=(max(1, semaine) - 1) * 7
+        )
+    semaines_locales = {
+        semestre.id: _semaine_dans_semestre(semestre, lundi_reference, semaine)
+        for semestre in semestres
+    }
+
+    seances = (
+        db.query(Seance)
+        .options(
+            selectinload(Seance.enseignant),
+            selectinload(Seance.groupes).selectinload(Groupe.niveau).selectinload(Niveau.filiere),
+            selectinload(Seance.ecue).selectinload(ECUE.ue).selectinload(UE.niveau).selectinload(Niveau.filiere),
+            selectinload(Seance.ecue).selectinload(ECUE.ue).selectinload(UE.niveaux).selectinload(Niveau.filiere),
+        )
+        .filter(
+            Seance.semestre_id.in_(ids_semestres),
+            Seance.statut != "annulee",
+        )
+        .all()
+    )
+    seances = [
+        seance
+        for seance in seances
+        if seance.semaine == semaines_locales.get(seance.semestre_id)
+    ]
+
+    par_enseignant: dict[int, dict] = {}
+    for seance in seances:
+        enseignant: Enseignant | None = seance.enseignant
+        if enseignant is None:
+            continue
+        ligne = par_enseignant.setdefault(
+            enseignant.id,
+            {
+                "matricule": enseignant.matricule or "",
+                "prenom": enseignant.prenom or "",
+                "nom": enseignant.nom or "",
+                "ecues": [],
+                "filieres": [],
+                "niveaux": [],
+            },
+        )
+        ecue = seance.ecue
+        if ecue:
+            libelle = f"{ecue.code or ''} — {ecue.nom or ''}".strip(" —")
+            if libelle and libelle not in ligne["ecues"]:
+                ligne["ecues"].append(libelle)
+
+        niveaux: list[Niveau] = []
+        for groupe in seance.groupes or []:
+            if groupe.niveau is not None:
+                niveaux.append(groupe.niveau)
+        if not niveaux and ecue and ecue.ue:
+            if ecue.ue.niveau is not None:
+                niveaux.append(ecue.ue.niveau)
+            niveaux.extend(ecue.ue.niveaux or [])
+        vus: set[int] = set()
+        for niveau in niveaux:
+            if not niveau or niveau.id in vus:
+                continue
+            vus.add(niveau.id)
+            if niveau.nom and niveau.nom not in ligne["niveaux"]:
+                ligne["niveaux"].append(niveau.nom)
+            filiere = niveau.filiere
+            if filiere:
+                libelle_filiere = f"{filiere.code or ''} — {filiere.nom or ''}".strip(" —")
+                if libelle_filiere and libelle_filiere not in ligne["filieres"]:
+                    ligne["filieres"].append(libelle_filiere)
+
+    lignes = sorted(
+        par_enseignant.values(),
+        key=lambda ligne: (
+            ligne["nom"].casefold(),
+            ligne["prenom"].casefold(),
+            ligne["matricule"],
+        ),
+    )
+    for ligne in lignes:
+        ligne["ecue"] = ", ".join(ligne.pop("ecues"))
+        ligne["filiere"] = ", ".join(ligne.pop("filieres"))
+        ligne["niveau"] = ", ".join(ligne.pop("niveaux"))
+
+    annees: list[str] = []
+    libelles_semaines: list[str] = []
+    for semestre in semestres:
+        if semestre.annee and semestre.annee not in annees:
+            annees.append(semestre.annee)
+        libelle = (
+            f"{semestre.nom} — {semestre.annee} — "
+            f"Semaine {semaines_locales[semestre.id]}"
+        )
+        if libelle not in libelles_semaines:
+            libelles_semaines.append(libelle)
+
+    styles = _styles()
+    uni_ens = ParagraphStyle(
+        "uni_ens", parent=styles["universite"], fontSize=10.5, leading=13,
+        alignment=1, spaceAfter=2,
+    )
+    dep_ens = ParagraphStyle(
+        "dep_ens", parent=styles["departement"], fontSize=10, leading=12,
+        alignment=1, spaceAfter=2, textColor=colors.HexColor("#334155"),
+    )
+    mini_ens = ParagraphStyle(
+        "mini_ens", parent=getSampleStyleSheet()["Normal"], fontSize=7.2,
+        leading=9, alignment=1, textColor=colors.HexColor("#475569"),
+        spaceAfter=1,
+    )
+    entete_colonne = ParagraphStyle(
+        "entete_colonne_ens", parent=styles["cellule_centre"],
+        fontName="Helvetica-Bold", textColor=BLEU,
+    )
+
+    tampon = BytesIO()
+    doc = SimpleDocTemplate(
+        tampon,
+        pagesize=landscape(A4),
+        leftMargin=1.0 * cm,
+        rightMargin=1.0 * cm,
+        topMargin=0.9 * cm,
+        bottomMargin=1.0 * cm,
+        title="Fiche d'émargement des enseignants",
+    )
+    elements = []
+    if LOGO_CIAR.exists():
+        largeur = 2.6 * cm
+        logo = Image(
+            str(LOGO_CIAR), width=largeur, height=largeur * 337 / 540
+        )
+        logo.hAlign = "CENTER"
+        elements.append(logo)
+    elements.extend([
+        Paragraph(
+            escape(
+                "Centre d'Intelligence Artificielle et de Robotique du Mali "
+                "(CIAR-Mali)"
+            ),
+            uni_ens,
+        ),
+        Paragraph(escape("Département de la Formation"), dep_ens),
+        Spacer(1, 6),
+        Paragraph("FICHE D'ÉMARGEMENT — ENSEIGNANTS", styles["titre"]),
+        Paragraph(
+            escape(
+                f"Semaine {semaine}"
+                + (f" — Année universitaire {' · '.join(annees)}" if annees else "")
+            ),
+            styles["sous_titre"],
+        ),
+        Paragraph(
+            escape("Tous niveaux — " + " ; ".join(libelles_semaines)),
+            mini_ens,
+        ),
+        Spacer(1, 0.25 * cm),
+    ])
+
+    entetes = [
+        "N°", "Matricule", "Prénom", "Nom", "ECUE", "Filière", "Niveau",
+        "Emargement",
+    ]
+    data = [[Paragraph(f"<b>{e}</b>", entete_colonne) for e in entetes]]
+    for index, ligne in enumerate(lignes, start=1):
+        data.append([
+            Paragraph(str(index), styles["cellule_centre"]),
+            Paragraph(escape(ligne["matricule"]), styles["cellule"]),
+            Paragraph(escape(ligne["prenom"]), styles["cellule"]),
+            Paragraph(escape(ligne["nom"]), styles["cellule"]),
+            Paragraph(escape(ligne["ecue"]), styles["cellule"]),
+            Paragraph(escape(ligne["filiere"]), styles["cellule"]),
+            Paragraph(escape(ligne["niveau"]), styles["cellule"]),
+            Paragraph("&nbsp;", styles["cellule"]),
+        ])
+    if len(data) == 1:
+        data.append(
+            [Paragraph("—", styles["cellule_centre"])]
+            + [Paragraph("Aucun enseignant programmé", styles["cellule"])]
+            + [Paragraph("", styles["cellule"])] * 6
+        )
+
+    table = Table(
+        data,
+        repeatRows=1,
+        colWidths=[
+            0.8 * cm, 2.8 * cm, 2.5 * cm, 2.5 * cm,
+            7.0 * cm, 3.6 * cm, 2.8 * cm, 4.0 * cm,
+        ],
+    )
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#dbe3ef")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), BLEU),
+        ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#94a3b8")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("MINROWHEIGHT", (0, 1), (-1, -1), 0.7 * cm),
+    ]))
+    elements.append(table)
+    elements.append(Spacer(1, 0.35 * cm))
+    elements.append(Paragraph(
+        f"<i>Nombre d'enseignants : {len(lignes)} &nbsp;|&nbsp; Tous niveaux</i>",
+        styles["cellule"],
+    ))
+    doc.build(elements, onFirstPage=_pied_de_page, onLaterPages=_pied_de_page)
+    tampon.seek(0)
+    nom = f"emargement_enseignants_semaine_{semaine}.pdf"
+    return tampon, nom
+
 
 
 def generer_pdf_fiche_emargement(

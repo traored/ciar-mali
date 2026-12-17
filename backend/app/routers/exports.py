@@ -13,6 +13,7 @@ from ..edt_individuels import (
     rapport_edt_individuels,
 )
 from ..models import Affectation, Niveau, Seance, Semestre, UE, Utilisateur
+from ..pdf_notes import generer_pdf_emargement_enseignants
 from ..pdf_export import (
     generer_pdf_edt_individuels,
     generer_pdf_emploi,
@@ -37,6 +38,31 @@ def export_emploi(
         raise HTTPException(422, "Le paramètre cible_id est requis pour ce type d'export")
     try:
         tampon, nom = generer_pdf_emploi(db, semestre_id, semaine, type_cible, cible_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+    return StreamingResponse(
+        tampon,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{nom}"'},
+    )
+
+
+@router.get("/emargement-enseignants")
+def export_emargement_enseignants(
+    semestre_id: list[int] = Query(..., description="Semestre(s) affiché(s) pour cette semaine"),
+    semaine: int = Query(1, ge=1),
+    semestre_reference: int | None = Query(
+        None,
+        description="Semestre de référence de la semaine civile (vue par parité)",
+    ),
+    db: Session = Depends(get_db),
+    _utilisateur=Depends(admin_ou_gestionnaire),
+):
+    """Liste des enseignants programmés sur la semaine, tous niveaux."""
+    try:
+        tampon, nom = generer_pdf_emargement_enseignants(
+            db, semestre_id, semaine, semestre_reference
+        )
     except ValueError as exc:
         raise HTTPException(404, str(exc))
     return StreamingResponse(
