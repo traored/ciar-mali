@@ -25,6 +25,7 @@ class _TimetablePageState extends State<TimetablePage> {
   bool _initialise = false;
   int? _semaineChargee;
   int? _semestreCharge;
+  bool _emargementEnCours = false;
 
   /// L'utilisateur a choisi lui-même la cible : on ne la remplace plus par
   /// le niveau ou le groupe par défaut de l'étudiant.
@@ -426,6 +427,49 @@ class _TimetablePageState extends State<TimetablePage> {
     }
   }
 
+  /// Exporte la fiche d'émargement des enseignants de la semaine affichée,
+  /// tous niveaux confondus (administrateur/gestionnaire uniquement).
+  Future<void> _exporterEmargement() async {
+    final app = context.read<AppState>();
+    final groupe = _groupeParParite(app);
+    final semestres = groupe
+        ? _semestresParite(app)
+                .map((semestre) => semestre['id'])
+                .whereType<int>()
+                .toList()
+        : (app.semestreId == null ? <int>[] : [app.semestreId!]);
+    if (semestres.isEmpty) {
+      if (mounted) {
+        afficherMessage(
+          context,
+          'Aucun semestre disponible pour cette semaine',
+          erreur: true,
+        );
+      }
+      return;
+    }
+    setState(() => _emargementEnCours = true);
+    try {
+      final octets = await app.api.octets('/export/emargement-enseignants', {
+        'semestre_id': semestres,
+        'semaine': app.semaine,
+        if (groupe) 'semestre_reference': _semestreReference(app)?['id'],
+      });
+      telechargerOctets(
+        octets,
+        'emargement_enseignants_semaine_${app.semaine}.pdf',
+        'application/pdf',
+      );
+      if (mounted) {
+        afficherMessage(context, 'Fiche d’émargement téléchargée');
+      }
+    } catch (e) {
+      if (mounted) afficherMessage(context, e.toString(), erreur: true);
+    } finally {
+      if (mounted) setState(() => _emargementEnCours = false);
+    }
+  }
+
   /// Ouvre le rapport des conflits (salle, enseignant, groupe) et propose de
   /// réparer automatiquement les séances planifiées concernées.
   Future<void> _ouvrirConflits(AppState app) async {
@@ -578,6 +622,19 @@ class _TimetablePageState extends State<TimetablePage> {
                           )
                         : const Icon(Icons.warning_amber_rounded, size: 18),
                     label: const Text('Conflits'),
+                  ),
+                if (app.peutModifier)
+                  OutlinedButton.icon(
+                    onPressed:
+                        _emargementEnCours ? null : _exporterEmargement,
+                    icon: _emargementEnCours
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.fact_check_outlined, size: 18),
+                    label: const Text('Emargement'),
                   ),
                 ElevatedButton.icon(
                   onPressed:
