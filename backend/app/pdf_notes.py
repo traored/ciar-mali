@@ -2410,7 +2410,9 @@ def generer_pdf_emargement_enseignants(
                 texte,
             )
         )
-        ligne["ecue"] = ", ".join(ligne.pop("ecues"))
+        # Un ECUE par ligne dans la cellule (la virgule rendait la lecture
+        # difficile quand un enseignant a plusieurs ECUE sur la semaine).
+        ligne["ecue"] = "<br/>".join(escape(ecue) for ecue in ligne.pop("ecues"))
 
     annees: list[str] = []
     libelles_semaines: list[str] = []
@@ -2523,7 +2525,7 @@ def generer_pdf_emargement_enseignants(
                 Paragraph(escape(ligne["matricule"]) if position == 0 else "", styles["cellule"]),
                 Paragraph(escape(ligne["prenom"]) if position == 0 else "", styles["cellule"]),
                 Paragraph(escape(ligne["nom"]) if position == 0 else "", styles["cellule"]),
-                Paragraph(escape(ligne["ecue"]) if position == 0 else "", styles["cellule"]),
+                Paragraph(ligne["ecue"] if position == 0 else "", styles["cellule"]),
                 Paragraph(escape(creneau), styles["cellule"]),
                 Paragraph("&nbsp;", styles["cellule"]),
             ])
