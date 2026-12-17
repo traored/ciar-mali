@@ -428,7 +428,7 @@ class _TimetablePageState extends State<TimetablePage> {
   }
 
   /// Exporte la fiche d'émargement des enseignants de la semaine affichée,
-  /// tous niveaux confondus (administrateur/gestionnaire uniquement).
+  /// tous niveaux confondus (administrateur, gestionnaire, superviseur).
   Future<void> _exporterEmargement() async {
     final app = context.read<AppState>();
     final groupe = _groupeParParite(app);
@@ -623,7 +623,7 @@ class _TimetablePageState extends State<TimetablePage> {
                         : const Icon(Icons.warning_amber_rounded, size: 18),
                     label: const Text('Conflits'),
                   ),
-                if (app.peutModifier)
+                if (app.peutModifier || app.estSuperviseur)
                   OutlinedButton.icon(
                     onPressed:
                         _emargementEnCours ? null : _exporterEmargement,
