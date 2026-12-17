@@ -481,6 +481,9 @@ class _TimetablePageState extends State<TimetablePage> {
         'semestre_id': semestres,
         'semaine': app.semaine,
         if (groupe) 'semestre_reference': _semestreReference(app)?['id'],
+        // Le PDF doit contenir les mêmes enseignants que la grille affichée.
+        'type': _mode,
+        'cible_id': _cibleId,
         if (libelleFiliere != null) 'filiere': libelleFiliere,
         if (libelleNiveau != null) 'niveau': libelleNiveau,
       });
