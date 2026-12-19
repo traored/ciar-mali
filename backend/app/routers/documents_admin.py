@@ -260,18 +260,63 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
     nb_perm = sum(1 for e in enseignants if _est_permanent(e))
     nb_vac = nb_ens - nb_perm
 
+    niveaux = db.query(Niveau).all()
+    niveau_map = {n.id: n for n in niveaux}
+
+    # Un étudiant inscrit dans un niveau supérieur ne doit pas être compté
+    # dans un niveau inférieur (ex. MPSI 2 après MPSI 1). On identifie les
+    # niveaux strictement supérieurs de chaque filière, puis on écarte les
+    # inscriptions des niveaux inférieurs avant tout comptage.
+    niveaux_superieurs: dict[int, set[int]] = {}
+    for niv in niveaux:
+        if not niv or not niv.id:
+            continue
+        niveaux_superieurs[niv.id] = {
+            n.id
+            for n in niveaux
+            if n.id != niv.id
+            and n.filiere_id
+            and niv.filiere_id
+            and n.filiere_id == niv.filiere_id
+            and (n.ordre or 0) > (niv.ordre or 0)
+        }
+
+    toutes_inscriptions = db.query(Inscription).all()
+    inscriptions_par_etudiant: dict[int, list[Inscription]] = {}
+    for ins in toutes_inscriptions:
+        inscriptions_par_etudiant.setdefault(ins.etudiant_id, []).append(ins)
+
+    def _inscription_dans_niveau_inferieur(ins: Inscription) -> bool:
+        """Vrai si l'étudiant est aussi inscrit dans un niveau supérieur."""
+        niv = niveau_map.get(ins.niveau_id)
+        if not niv or not niv.id:
+            return False
+        superieurs = niveaux_superieurs.get(niv.id) or set()
+        if not superieurs:
+            return False
+        for autre in inscriptions_par_etudiant.get(ins.etudiant_id, []):
+            if autre.id == ins.id or autre.niveau_id not in superieurs:
+                continue
+            # Deux inscriptions pour la même année universitaire dans deux
+            # niveaux de la même filière signifient que l'étudiant appartient
+            # au niveau supérieur, pas au niveau inférieur.
+            if (autre.annee or "") == (ins.annee or ""):
+                return True
+        return False
+
     ins_q = db.query(Inscription)
     if annee:
         ins_q = ins_q.filter(Inscription.annee == annee)
     if niveau_ids:
         ins_q = ins_q.filter(Inscription.niveau_id.in_(niveau_ids))
-    inscriptions = ins_q.all()
+    inscriptions = [
+        ins for ins in ins_q.all()
+        if not _inscription_dans_niveau_inferieur(ins)
+    ]
     etudiant_ids = {i.etudiant_id for i in inscriptions}
     nb_inscrits = len(etudiant_ids)
 
-    niveaux_q = db.query(Niveau)
     filieres = db.query(Filiere).all()
-    niveaux = niveaux_q.all()
     niveaux_scope = [n for n in niveaux if n.id in niveau_ids] if niveau_ids else niveaux
     # Formations = uniquement les filières rattachées aux niveaux sélectionnés
     if niveau_ids:
@@ -289,7 +334,6 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
     seances = q.all()
 
     # map groupe -> niveau
-    niveau_map = {n.id: n for n in niveaux}
     groupe_niveau = {}
     groupe_niveau_id = {}
     for g in db.query(Groupe).all():
