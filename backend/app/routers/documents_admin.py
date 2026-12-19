@@ -870,6 +870,8 @@ def generer_rapport_docx(db: Session, payload: dict) -> tuple[BytesIO, str]:
     responsable_fonction = str(p.get("responsable_fonction") or "Responsable").strip()
     destinataire = str(p.get("destinataire") or "Direction / Conseil pédagogique").strip()
     periode_base = str(p.get("periode") or ("Année universitaire " + annee if annee else "[Période]")).strip()
+    semestres_annee = _semestres_annee(db, annee) if annee else []
+    semestres_selectionnes = _filtrer_semestres(semestres_annee, semestre_filtre)
     filtre_label = {
         "tous": "Tous les semestres",
         "impairs": "Semestres impairs (1,3,5,7,9)",
@@ -877,14 +879,27 @@ def generer_rapport_docx(db: Session, payload: dict) -> tuple[BytesIO, str]:
     }.get(semestre_filtre.lower())
     if not filtre_label:
         if semestre_filtre.lower().startswith("semestre:"):
-            raw = semestre_filtre.split(":", 1)[1]
-            filtre_label = f"Semestre {raw}"
+            raw = semestre_filtre.split(":", 1)[1].strip()
+            sem_sel = None
+            if raw.isdigit():
+                sem_id = int(raw)
+                sem_sel = next((s for s in semestres_annee if s.id == sem_id), None)
+            if sem_sel is None:
+                sem_sel = next(
+                    (s for s in semestres_annee if (s.nom or "").strip().lower() == raw.lower()),
+                    None,
+                )
+            filtre_label = (sem_sel.nom if sem_sel and sem_sel.nom else (f"Semestre {raw}" if raw else semestre_filtre))
         else:
             filtre_label = semestre_filtre
     niveaux_label = stats.get("niveaux") or "Tous les niveaux"
-    periode = periode_base
-    if filtre_label and filtre_label.lower() not in periode_base.lower():
-        periode = f"{periode_base} — {filtre_label}"
+    if len(semestres_selectionnes) == 1:
+        sem_nom = semestres_selectionnes[0].nom or filtre_label
+        periode = f"{sem_nom} / Année universitaire {annee}" if annee else sem_nom
+    else:
+        periode = periode_base
+        if filtre_label and filtre_label.lower() not in periode_base.lower():
+            periode = f"{periode_base} — {filtre_label}"
     if niveau_ids and niveaux_label and niveaux_label not in periode:
         periode = f"{periode} — Niveaux: {niveaux_label}" 
     ville = str(p.get("ville_signature") or "Bamako").strip()
@@ -1163,6 +1178,8 @@ def lire_parametres_rapport(
     payload["annee"] = annee_eff or str(payload.get("annee") or "")
     payload["structure_suggeree"] = _nom_structure(db)
     semestres_annee = _semestres_annee(db, annee_eff) if annee_eff else []
+    semestres_selectionnes = _filtrer_semestres(semestres_annee, semestre or "tous")
+    semestres_selectionnes_ids = [s.id for s in semestres_selectionnes if s.id]
     payload["semestres_disponibles"] = [{"id": s.id, "nom": s.nom, "numero": _numero_semestre(s)} for s in semestres_annee]
 
     niveaux_annee_ids: list[int] = []
@@ -1177,20 +1194,55 @@ def lire_parametres_rapport(
             )
             if nid
         ]
+
+    # Niveaux proposés : restreints au semestre sélectionné quand un filtre
+    # semestre est actif, sinon tous les niveaux de l'année.
+    niveaux_semestre_ids: list[int] = []
+    if semestres_selectionnes_ids and (semestre or "tous").strip().lower() not in ("", "tous", "all"):
+        ids = set()
+        ues_sem = db.query(UE).filter(UE.semestre_id.in_(semestres_selectionnes_ids)).all()
+        for ue in ues_sem:
+            if ue.niveau_id:
+                ids.add(ue.niveau_id)
+            for n in (ue.niveaux or []):
+                if n.id:
+                    ids.add(n.id)
+        # Complément : niveaux présents via séances/groupes du semestre.
+        if not ids:
+            for s in db.query(Seance).filter(Seance.semestre_id.in_(semestres_selectionnes_ids)).all():
+                for g in (s.groupes or []):
+                    if g.niveau_id:
+                        ids.add(g.niveau_id)
+        # Complément : niveaux ayant des résultats de délibération dans ce semestre.
+        if not ids:
+            rs = (
+                db.query(Inscription.niveau_id)
+                .join(ResultatSemestre, ResultatSemestre.inscription_id == Inscription.id)
+                .filter(ResultatSemestre.semestre_id.in_(semestres_selectionnes_ids))
+            )
+            if annee_eff:
+                rs = rs.filter(Inscription.annee == annee_eff)
+            ids.update(int(nid) for (nid,) in rs.distinct().all() if nid)
+        niveaux_semestre_ids = [i for i in ids if i]
+
+    niveaux_scope_ids = niveaux_semestre_ids or niveaux_annee_ids
     niveaux_q = db.query(Niveau)
-    if niveaux_annee_ids:
-        niveaux_q = niveaux_q.filter(Niveau.id.in_(niveaux_annee_ids))
+    if niveaux_scope_ids:
+        niveaux_q = niveaux_q.filter(Niveau.id.in_(niveaux_scope_ids))
     niveaux_all = niveaux_q.order_by(Niveau.nom.asc()).all()
     if not niveaux_all:
         niveaux_all = db.query(Niveau).order_by(Niveau.nom.asc()).all()
-        niveaux_annee_ids = [n.id for n in niveaux_all]
+        niveaux_scope_ids = [n.id for n in niveaux_all]
     payload["niveaux_disponibles"] = [{"id": n.id, "nom": n.nom} for n in niveaux_all]
+    disponibles_ids = {n.id for n in niveaux_all}
 
     if niveaux is None:
-        # Défaut : tous les niveaux de l'année sélectionnée.
-        niveau_ids = list(niveaux_annee_ids)
+        # Défaut : tous les niveaux disponibles pour le filtre courant.
+        niveau_ids = [nid for nid in niveaux_scope_ids if nid in disponibles_ids]
+        if not niveau_ids:
+            niveau_ids = [n.id for n in niveaux_all]
     else:
-        niveau_ids = _normaliser_niveau_ids([x for x in niveaux.split(",") if x.strip()])
+        niveau_ids = [nid for nid in _normaliser_niveau_ids([x for x in niveaux.split(",") if x.strip()]) if nid in disponibles_ids]
     payload["semestre_filtre"] = semestre or "tous"
     payload["niveau_ids"] = niveau_ids
     # Aperçu du tableau de bord : mêmes sources que le DOCX pour rester cohérent

@@ -409,8 +409,12 @@ class _DocumentsAdminPageState extends State<DocumentsAdminPage> {
                         ],
                         onChanged: (v) {
                           if (v == null) return;
-                          setState(() => _semestreFiltre = v);
-                          _charger(annee: _annee, semestre: v, niveauIds: _niveauIds, garderFormulaire: true);
+                          setState(() {
+                            _semestreFiltre = v;
+                            _niveauIds = <int>{};
+                          });
+                          // Changement de semestre : réinitialiser les niveaux aux niveaux du semestre.
+                          _charger(annee: _annee, semestre: v, garderFormulaire: true);
                         },
                       ),
                     ),
