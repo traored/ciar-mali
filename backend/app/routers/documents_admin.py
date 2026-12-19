@@ -331,6 +331,10 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
     ]
     etudiant_ids = {i.etudiant_id for i in inscriptions}
     nb_inscrits = len(etudiant_ids)
+    inscrits_par_niveau: dict[int, int] = {}
+    for ins in inscriptions:
+        if ins.niveau_id:
+            inscrits_par_niveau[ins.niveau_id] = inscrits_par_niveau.get(ins.niveau_id, 0) + 1
 
     filieres = db.query(Filiere).all()
     niveaux_scope = [n for n in niveaux if n.id in niveau_ids] if niveau_ids else niveaux
@@ -342,6 +346,24 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
         filieres_scope = filieres
     formations = ", ".join(sorted({f.nom for f in filieres_scope if f.nom})) or "[Formations]"
     niveaux_txt = ", ".join(sorted({n.nom for n in niveaux_scope if n.nom})) or "[Niveaux]"
+
+    filiere_par_id = {f.id: f for f in filieres if f.id}
+    noms_niveaux = [n.nom for n in niveaux_scope if n.nom]
+    niveaux_selectionnes = []
+    if niveau_ids:
+        for niv in niveaux_scope:
+            if not niv or not niv.id:
+                continue
+            fil = filiere_par_id.get(niv.filiere_id)
+            libelle = niv.nom or f"Niveau {niv.id}"
+            if noms_niveaux.count(niv.nom) > 1 and fil and fil.nom:
+                libelle = f"{libelle} ({fil.nom})"
+            niveaux_selectionnes.append({
+                "id": niv.id,
+                "nom": libelle,
+                "nom_brut": niv.nom or "",
+                "filiere": fil.nom if fil and fil.nom else "",
+            })
 
     # séances / heures
     q = db.query(Seance).options(joinedload(Seance.creneau))
@@ -531,7 +553,7 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
             continue
         niv = niveau_map.get(ins.niveau_id)
         nom_niv = niv.nom if niv else f"Niveau {ins.niveau_id}"
-        agg = par_niveau.setdefault(nom_niv, {"inscrits": set(), "admis": 0, "ajournes": 0})
+        agg = par_niveau.setdefault(nom_niv, {"inscrits": set(), "admis": 0, "ajournes": 0, "niveau_id": ins.niveau_id})
         agg["inscrits"].add(ins.etudiant_id)
         decision = (getattr(r, "decision", None) or getattr(r, "statut", None) or "").upper()
         if decision in {"ADMIS", "ADMISE", "VALIDE", "VALIDÉ", "VALIDEE", "ADMIS SOUS RÉSERVE", "ADMIS SOUS RESERVE"}:
@@ -547,7 +569,8 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
         n_aj = agg["ajournes"]
         taux = round((n_admis / n_ins * 100), 1) if n_ins else 0.0
         lignes_resultats.append({
-            "niveau": nom, "inscrits": n_ins, "presents": n_ins, "admis": n_admis, "ajournes": n_aj, "taux": taux
+            "niveau": nom, "niveau_id": agg.get("niveau_id"),
+            "inscrits": n_ins, "presents": n_ins, "admis": n_admis, "ajournes": n_aj, "taux": taux
         })
         total_admis += n_admis
         total_ins += n_ins
@@ -556,6 +579,7 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
     # exécution par niveau (heures affectées / effectuées) — source canonique
     # Lignes déjà calculées plus haut à partir d'une source de données unique.
     lignes_exec = []
+    id_par_nom_niveau = {n.nom: n.id for n in niveaux_scope if n and n.nom and n.id}
     try:
         niveaux_exec = niveaux_scope if niveau_ids else niveaux
         for niv in niveaux_exec:
@@ -578,7 +602,7 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
             if p_val == 0 and r_val == 0:
                 continue
             taux = round((r_val / p_val * 100), 1) if p_val else 0.0
-            lignes_exec.append({"niveau": niv.nom, "prevues": p_val, "realisees": r_val, "taux": taux})
+            lignes_exec.append({"niveau": niv.nom, "niveau_id": niv.id, "prevues": p_val, "realisees": r_val, "taux": taux})
     except Exception:
         par_niveau_exec = {}
         for s in prevues:
@@ -610,13 +634,14 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
         for nom, agg in sorted(par_niveau_exec.items()):
             p_val = round(agg["prevues"], 1); r_val = round(agg["realisees"], 1)
             taux = round((r_val / p_val * 100), 1) if p_val else 0.0
-            lignes_exec.append({"niveau": nom, "prevues": p_val, "realisees": r_val, "taux": taux})
+            lignes_exec.append({"niveau": nom, "niveau_id": id_par_nom_niveau.get(nom), "prevues": p_val, "realisees": r_val, "taux": taux})
 
     return {
         "nb_enseignants": nb_ens,
         "nb_permanents": nb_perm,
         "nb_vacataires": nb_vac,
         "nb_inscrits": nb_inscrits,
+        "inscrits_par_niveau": inscrits_par_niveau,
         "formations": formations,
         "niveaux": niveaux_txt,
         "h_prevues": round(h_prevues, 1),
@@ -628,6 +653,7 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
         "lignes_resultats": lignes_resultats,
         "taux_reussite_global": taux_global,
         "lignes_exec": lignes_exec,
+        "niveaux_selectionnes": niveaux_selectionnes,
         "semestres": [s.nom for s in semestres],
         "semestres_selectionnes": [s.nom for s in semestres],
         "niveau_ids_selectionnes": niveau_ids,
@@ -766,6 +792,21 @@ def _lignes_depuis_payload(lignes: list, nb_cols: int) -> list[list[str]]:
         vals = (vals + [""] * nb_cols)[:nb_cols]
         if any(v.strip() for v in vals):
             out.append(vals)
+    return out
+
+
+def _donnees_par_niveau_selectionne(stats: dict, cle_lignes: str) -> list[tuple[str, dict | None, int | None]]:
+    """Retourne une ligne par niveau sélectionné, même sans donnée calculée."""
+    selection = stats.get("niveaux_selectionnes") or []
+    if not selection:
+        return []
+    lignes = stats.get(cle_lignes) or []
+    par_id = {l.get("niveau_id"): l for l in lignes if l.get("niveau_id")}
+    par_nom = {l.get("niveau"): l for l in lignes if l.get("niveau")}
+    out = []
+    for niv in selection:
+        data = par_id.get(niv.get("id")) or par_nom.get(niv.get("nom_brut")) or par_nom.get(niv.get("nom"))
+        out.append((niv.get("nom") or f"Niveau {niv.get('id')}", data, niv.get("id")))
     return out
 
 
@@ -918,8 +959,16 @@ def generer_rapport_docx(db: Session, payload: dict) -> tuple[BytesIO, str]:
 
     if len(tables) > 4:
         lignes = []
-        for l in stats["lignes_exec"]:
-            lignes.append([l["niveau"], "Tous ECUE (global)", str(l["prevues"]), str(l["realisees"]), f"{l['taux']} %", "Heures affectées / effectuées"])
+        selection_exec = _donnees_par_niveau_selectionne(stats, "lignes_exec")
+        if selection_exec:
+            for libelle, l, _niv_id in selection_exec:
+                if l:
+                    lignes.append([libelle, "Tous ECUE (global)", str(l["prevues"]), str(l["realisees"]), f"{l['taux']} %", "Heures affectées / effectuées"])
+                else:
+                    lignes.append([libelle, "Tous ECUE (global)", "0", "0", "—", "Aucune heure affectée pour ce niveau"])
+        else:
+            for l in stats["lignes_exec"]:
+                lignes.append([l["niveau"], "Tous ECUE (global)", str(l["prevues"]), str(l["realisees"]), f"{l['taux']} %", "Heures affectées / effectuées"])
         if not lignes:
             lignes = [["[Niveau]", "[ECUE]", str(stats["h_prevues"]), str(stats["h_realisees"]), f"{stats['taux_exec']} %", "Aucune séance trouvée pour la période"]]
         _remplir_table_lignes(tables[4], lignes, ["n","u","p","r","t","o"], keep_header_rows=1)
@@ -950,8 +999,17 @@ def generer_rapport_docx(db: Session, payload: dict) -> tuple[BytesIO, str]:
 
     if len(tables) > 7:
         lignes = []
-        for l in stats["lignes_resultats"]:
-            lignes.append([l["niveau"], str(l["inscrits"]), str(l["presents"]), str(l["admis"]), str(l["ajournes"]), f"{l['taux']} %"])
+        selection_resultats = _donnees_par_niveau_selectionne(stats, "lignes_resultats")
+        if selection_resultats:
+            for libelle, l, niv_id in selection_resultats:
+                if l:
+                    lignes.append([libelle, str(l["inscrits"]), str(l["presents"]), str(l["admis"]), str(l["ajournes"]), f"{l['taux']} %"])
+                else:
+                    nb = (stats.get("inscrits_par_niveau") or {}).get(niv_id, 0)
+                    lignes.append([libelle, str(nb), str(nb), "0", "0", "—"])
+        else:
+            for l in stats["lignes_resultats"]:
+                lignes.append([l["niveau"], str(l["inscrits"]), str(l["presents"]), str(l["admis"]), str(l["ajournes"]), f"{l['taux']} %"])
         if not lignes:
             lignes = [["[Aucun résultat]", "0", "0", "0", "0", "0 %"]]
         _remplir_table_lignes(tables[7], lignes, ["n","i","p","a","aj","t"], keep_header_rows=1)
