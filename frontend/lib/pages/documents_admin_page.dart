@@ -465,7 +465,7 @@ class _DocumentsAdminPageState extends State<DocumentsAdminPage> {
                     ],
                   ),
                 const SizedBox(height: 6),
-                const Text('Le taux de réussite est calculé sur les délibérations finales de tous les semestres de l’année (chaque semestre doit être validé).', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                const Text('Le taux de réussite est calculé sur les délibérations finales des semestres sélectionnés (tous les semestres sélectionnés doivent être validés).', style: TextStyle(fontSize: 12, color: Colors.black54)),
               ],
             ),
           ),

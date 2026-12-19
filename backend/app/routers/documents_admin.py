@@ -523,20 +523,21 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
         "soutenance": _resume_surv(surv_par_type["soutenance"]),
     }
 
-    # Résultats de délibération : l'admission annuelle exige la validation de
-    # TOUS les semestres de l'année (ex. Semestre 5 ET Semestre 6 pour Cycle
-    # ingénieur 1). On ne regarde donc pas un seul semestre, mais la décision
-    # finale de chaque semestre de l'année pour chaque inscription.
+    # Résultats de délibération : on respecte le filtre semestre choisi dans
+    # l'écran. Avec « Tous les semestres », l'admission exige la validation de
+    # chaque semestre de l'année (ex. Semestre 5 ET Semestre 6 pour Cycle
+    # ingénieur 1) ; avec une sélection partielle, seuls les semestres
+    # sélectionnés sont pris en compte.
     ins_map = {i.id: i for i in inscriptions}
     niveau_ids_set = set(niveau_ids) if niveau_ids else None
-    annee_sem_ids = {s.id for s in semestres_annee if s.id}
+    semestres_selectionnes_ids = {s.id for s in semestres if s.id}
     resultats = []
     try:
-        if ins_map and annee_sem_ids:
+        if ins_map and semestres_selectionnes_ids:
             resultats = (
                 db.query(ResultatSemestre)
                 .filter(ResultatSemestre.inscription_id.in_(list(ins_map)))
-                .filter(ResultatSemestre.semestre_id.in_(list(annee_sem_ids)))
+                .filter(ResultatSemestre.semestre_id.in_(list(semestres_selectionnes_ids)))
                 .all()
             )
     except Exception:
