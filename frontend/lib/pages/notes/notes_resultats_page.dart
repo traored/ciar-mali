@@ -356,6 +356,27 @@ class _NotesResultatsPageState extends State<NotesResultatsPage> {
     );
   }
 
+  void _exporterCsv() {
+    if (_semestreId == null) {
+      afficherMessage(context, 'Sélectionnez un semestre.', erreur: true);
+      return;
+    }
+    final app = context.read<AppState>();
+    final suffixeNiveau = _niveauId == null ? '' : '_niveau$_niveauId';
+    telechargerDepuisApi(
+      context,
+      app,
+      '/notes/resultats-csv',
+      'resultats_S${_session}${suffixeNiveau}.csv',
+      'text/csv; charset=utf-8',
+      parametres: {
+        'semestre_id': _semestreId,
+        'session': _session,
+        if (_niveauId != null) 'niveau_id': _niveauId,
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
@@ -383,7 +404,7 @@ class _NotesResultatsPageState extends State<NotesResultatsPage> {
               OutlinedButton.icon(
                 onPressed: _ouvrirCoefficients,
                 icon: const Icon(Icons.tune, size: 18),
-                label: const Text('Coefficients d’évaluation'),
+                label: const Text("Coefficients d'évaluation"),
               ),
               OutlinedButton.icon(
                 onPressed: _ouvrirParametrageSession2,
@@ -395,6 +416,12 @@ class _NotesResultatsPageState extends State<NotesResultatsPage> {
                 icon: const Icon(Icons.refresh, size: 18),
                 label: const Text('Recalculer et actualiser'),
               ),
+              if (app.peutModifier)
+                FilledButton.icon(
+                  onPressed: (_chargement || _semestreId == null) ? null : _exporterCsv,
+                  icon: const Icon(Icons.download, size: 18),
+                  label: const Text('Exporter CSV'),
+                ),
             ],
           ),
           const SizedBox(height: 20),

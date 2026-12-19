@@ -2863,16 +2863,12 @@ def enregistrer_points_jury_ecue(
 
 
 # =============================================================== 5. Résultats
-@router.get("/resultats", response_model=list[ResultatOut])
-def lister_resultats(
+def _resultats_pour_export(
+    db: Session,
     semestre_id: int,
-    session: int = 1,
-    niveau_id: Optional[int] = None,
-    db: Session = Depends(get_db),
-    utilisateur: Utilisateur = Depends(utilisateur_courant),
-):
-    if not _est_encadrement(utilisateur):
-        raise HTTPException(403, "Le calcul des résultats est réservé à l’administration.")
+    session: int,
+    niveau_id: Optional[int],
+) -> list[ResultatSemestre]:
     calculer_semestre(db, semestre_id, session, niveau_id)
     semestre = db.get(Semestre, semestre_id)
     requete = db.query(ResultatSemestre).join(Inscription).filter(
@@ -2893,6 +2889,67 @@ def lister_resultats(
     realigner_resultats_verrouilles(db, resultats)
     resultats.sort(key=lambda resultat: resultat.moyenne, reverse=True)
     return resultats
+
+
+@router.get("/resultats-csv")
+def exporter_resultats_csv(
+    semestre_id: int,
+    session: int = 1,
+    niveau_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    utilisateur: Utilisateur = Depends(utilisateur_courant),
+):
+    if not _est_encadrement(utilisateur):
+        raise HTTPException(403, "L'export des résultats est réservé à l'administration.")
+    resultats = _resultats_pour_export(db, semestre_id, session, niveau_id)
+    sortie = StringIO()
+    sortie.write("\ufeff")
+    writer = csv.writer(sortie, delimiter=";", lineterminator="\n")
+    writer.writerow(["Rang", "Matricule", "Prénom", "Nom", "Niveau", "Filière", "Moyenne", "Crédits", "Statut"])
+    for rang, resultat in enumerate(resultats, start=1):
+        inscription = resultat.inscription
+        etudiant = inscription.etudiant if inscription else None
+        prenom = (etudiant.prenom or "").strip() if etudiant else ""
+        nom = (etudiant.nom or "").strip() if etudiant else ""
+        if not prenom and not nom:
+            parties = (resultat.etudiant_nom or "").strip().rsplit(" ", 1)
+            if len(parties) == 2:
+                prenom, nom = parties[0], parties[1]
+            else:
+                nom = resultat.etudiant_nom or ""
+        writer.writerow([
+            rang,
+            resultat.matricule or "",
+            prenom,
+            nom,
+            resultat.niveau_nom or "",
+            resultat.filiere_nom or "",
+            f"{resultat.moyenne:.2f}".replace(".", ","),
+            resultat.credits_obtenus,
+            resultat.statut or "",
+        ])
+    nom_fichier = f"resultats_S{session}"
+    if niveau_id:
+        nom_fichier += f"_niveau{niveau_id}"
+    nom_fichier += ".csv"
+    return StreamingResponse(
+        iter([sortie.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{nom_fichier}"'},
+    )
+
+
+@router.get("/resultats", response_model=list[ResultatOut])
+def lister_resultats(
+    semestre_id: int,
+    session: int = 1,
+    niveau_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    utilisateur: Utilisateur = Depends(utilisateur_courant),
+):
+    if not _est_encadrement(utilisateur):
+        raise HTTPException(403, "Le calcul des résultats est réservé à l'administration.")
+    return _resultats_pour_export(db, semestre_id, session, niveau_id)
 
 
 @router.post("/resultats/calculer")
@@ -3034,6 +3091,87 @@ def lister_passages(
         "resultats": resultats,
     }
 
+
+@router.get("/passages-csv")
+def exporter_passages_csv(
+    annee: str,
+    session: int = 1,
+    mode: str = "10",
+    seuil_dettes: float = 80,
+    moyenne_passage: float = 10,
+    niveau_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    _: Utilisateur = Depends(admin_ou_gestionnaire),
+):
+    if mode not in ("10", "12", "dettes"):
+        raise HTTPException(400, "Mode de passage invalide.")
+    seuil = max(0.0, min(100.0, float(seuil_dettes)))
+    seuil_moyenne = 12.0 if float(moyenne_passage or 10) >= 12 else 10.0
+    resultats = resultats_passage(
+        db,
+        annee=annee,
+        session=session,
+        mode=mode,
+        seuil_dettes=seuil,
+        moyenne_passage=seuil_moyenne,
+        niveau_id=niveau_id,
+    )
+    admis = [r for r in resultats if r.get("admis")]
+    ids = [r["inscription_id"] for r in admis if r.get("inscription_id")]
+    etudiants = {}
+    if ids:
+        for ins in (
+            db.query(Inscription)
+            .options(joinedload(Inscription.etudiant))
+            .filter(Inscription.id.in_(ids))
+            .all()
+        ):
+            if ins.etudiant:
+                etudiants[ins.id] = ins.etudiant
+
+    sortie = StringIO()
+    sortie.write("\ufeff")
+    writer = csv.writer(sortie, delimiter=";", lineterminator="\n")
+    writer.writerow([
+        "Matricule", "Prénom", "Nom", "Niveau", "Filière",
+        "Semestres", "Moyenne annuelle", "Crédits", "%Crédits", "Décision", "Passage",
+    ])
+    for r in admis:
+        etudiant = etudiants.get(r.get("inscription_id"))
+        prenom = (etudiant.prenom or "").strip() if etudiant else ""
+        nom = (etudiant.nom or "").strip() if etudiant else ""
+        if not prenom and not nom:
+            parties = (r.get("etudiant") or "").strip().rsplit(" ", 1)
+            if len(parties) == 2:
+                prenom, nom = parties[0], parties[1]
+            else:
+                nom = r.get("etudiant") or ""
+        semestres = ", ".join(
+            s.get("semestre", "") for s in (r.get("semestres") or []) if s.get("semestre")
+        )
+        credits = f"{r.get('credits_obtenus', 0)}/{r.get('credits_total', 0)}"
+        pourcentage = f"{float(r.get('pourcentage_credits') or 0):.1f}".replace(".", ",")
+        moyenne = r.get("moyenne_annee")
+        moyenne_txt = f"{float(moyenne):.2f}".replace(".", ",") if moyenne is not None else ""
+        writer.writerow([
+            r.get("matricule") or "",
+            prenom,
+            nom,
+            r.get("niveau") or "",
+            r.get("filiere") or "",
+            semestres,
+            moyenne_txt,
+            credits,
+            pourcentage,
+            r.get("decision") or "",
+            r.get("niveau_suivant") or "",
+        ])
+    nom_fichier = f"passages_admis_{annee}_S{session}.csv".replace("/", "-").replace(" ", "_")
+    return StreamingResponse(
+        iter([sortie.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{nom_fichier}"'},
+    )
 
 # =============================================================== 6. Délibérations
 @router.get("/deliberations")

@@ -186,6 +186,19 @@ class _NotesPassagesPageState extends State<NotesPassagesPage> {
     }
   }
 
+  void _exporterCsv() {
+    if (_annee == null) return;
+    final app = context.read<AppState>();
+    telechargerDepuisApi(
+      context,
+      app,
+      '/notes/passages-csv',
+      'passages_admis_${_annee}_S$_session.csv',
+      'text/csv; charset=utf-8',
+      parametres: _parametresPassage,
+    );
+  }
+
   void _telechargerReleve(Map<String, dynamic> resultat) {
     final inscriptionId = resultat['inscription_id'];
     if (inscriptionId == null) {
@@ -257,6 +270,12 @@ class _NotesPassagesPageState extends State<NotesPassagesPage> {
                 icon: const Icon(Icons.refresh, size: 18),
                 label: const Text('Actualiser'),
               ),
+              if (app.peutModifier)
+                OutlinedButton.icon(
+                  onPressed: (_annee == null || _chargement) ? null : _exporterCsv,
+                  icon: const Icon(Icons.download, size: 18),
+                  label: const Text('Exporter CSV (admis)'),
+                ),
               FilledButton.icon(
                 onPressed: _annee == null || _telechargementPdf
                     ? null
