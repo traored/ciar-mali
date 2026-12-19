@@ -523,27 +523,56 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
         "soutenance": _resume_surv(surv_par_type["soutenance"]),
     }
 
-    # résultats finaux : semestre 2 (demandé)
-    sem2_ids = [s.id for s in semestres_annee if _numero_semestre(s) == 2]
-    resultats = []
-    try:
-        rq = db.query(ResultatSemestre)
-        if sem2_ids:
-            rq = rq.filter(ResultatSemestre.semestre_id.in_(sem2_ids))
-        elif sem_ids:
-            rq = rq.filter(ResultatSemestre.semestre_id.in_(sem_ids))
-        resultats = rq.all()
-    except Exception:
-        resultats = []
-    # garder le dernier résultat par inscription/semestre
-    dernier = {}
-    for r in resultats:
-        key = (getattr(r, "inscription_id", None), getattr(r, "semestre_id", None))
-        if key not in dernier or (getattr(r, "id", 0) or 0) > (getattr(dernier[key], "id", 0) or 0):
-            dernier[key] = r
-    # map inscription -> niveau (uniquement inscriptions du périmètre)
+    # Résultats de délibération : prendre la décision finale la plus récente par
+    # inscription. Certains niveaux (ex. Cycle ingénieur 1) délibèrent en
+    # Semestre 5/6 et non en Semestre 2 : filtrer uniquement le semestre 2
+    # masquait leurs admis/ajournés.
     ins_map = {i.id: i for i in inscriptions}
     niveau_ids_set = set(niveau_ids) if niveau_ids else None
+    resultats = []
+    try:
+        if ins_map:
+            resultats = (
+                db.query(ResultatSemestre)
+                .filter(ResultatSemestre.inscription_id.in_(list(ins_map)))
+                .all()
+            )
+    except Exception:
+        resultats = []
+
+    # garder le dernier résultat par inscription/semestre
+    dernier_par_semestre = {}
+    for r in resultats:
+        key = (getattr(r, "inscription_id", None), getattr(r, "semestre_id", None))
+        if key not in dernier_par_semestre or (getattr(r, "id", 0) or 0) > (getattr(dernier_par_semestre[key], "id", 0) or 0):
+            dernier_par_semestre[key] = r
+
+    semestres_par_id = {s.id: s for s in semestres_annee}
+
+    def _decision_finale(r) -> bool:
+        decision = (getattr(r, "decision", None) or getattr(r, "statut", None) or "").strip().upper()
+        return decision not in {"", "EN ATTENTE", "EN_COURS", "EN COURS", "PAS DE DECISION", "NON RENSEIGNE"}
+
+    def _cle_resultat(r):
+        sem = semestres_par_id.get(getattr(r, "semestre_id", None))
+        fin = getattr(sem, "date_fin", None)
+        return (fin.isoformat() if fin else "", getattr(r, "id", 0) or 0)
+
+    # Pour chaque inscription : dernier résultat portant une décision finale,
+    # sinon le dernier résultat disponible (afin de conserver l'inscrit).
+    dernier = {}
+    for r in dernier_par_semestre.values():
+        iid = getattr(r, "inscription_id", None)
+        if iid is None:
+            continue
+        actuel = dernier.get(iid)
+        if actuel is None:
+            dernier[iid] = r
+        elif _decision_finale(r) and not _decision_finale(actuel):
+            dernier[iid] = r
+        elif _decision_finale(r) == _decision_finale(actuel) and _cle_resultat(r) > _cle_resultat(actuel):
+            dernier[iid] = r
+
     par_niveau = {}
     for r in dernier.values():
         ins = ins_map.get(getattr(r, "inscription_id", None))
@@ -553,7 +582,14 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
             continue
         niv = niveau_map.get(ins.niveau_id)
         nom_niv = niv.nom if niv else f"Niveau {ins.niveau_id}"
-        agg = par_niveau.setdefault(nom_niv, {"inscrits": set(), "admis": 0, "ajournes": 0, "niveau_id": ins.niveau_id})
+        # Clé par identifiant : plusieurs niveaux peuvent porter le même nom
+        # (ex. les trois « Cycle ingénieur 1 (L3) »), mais ont des délibérations
+        # distinctes et doivent rester des lignes séparées.
+        cle_niv = ins.niveau_id if ins.niveau_id else nom_niv
+        agg = par_niveau.setdefault(cle_niv, {
+            "niveau": nom_niv, "inscrits": set(), "admis": 0,
+            "ajournes": 0, "niveau_id": ins.niveau_id,
+        })
         agg["inscrits"].add(ins.etudiant_id)
         decision = (getattr(r, "decision", None) or getattr(r, "statut", None) or "").upper()
         if decision in {"ADMIS", "ADMISE", "VALIDE", "VALIDÉ", "VALIDEE", "ADMIS SOUS RÉSERVE", "ADMIS SOUS RESERVE"}:
@@ -563,7 +599,8 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
     lignes_resultats = []
     total_admis = 0
     total_ins = 0
-    for nom, agg in sorted(par_niveau.items()):
+    for agg in sorted(par_niveau.values(), key=lambda a: (a.get("niveau") or "", a.get("niveau_id") or 0)):
+        nom = agg["niveau"]
         n_ins = len(agg["inscrits"])
         n_admis = agg["admis"]
         n_aj = agg["ajournes"]
