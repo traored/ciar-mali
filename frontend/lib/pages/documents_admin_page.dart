@@ -361,7 +361,15 @@ class _DocumentsAdminPageState extends State<DocumentsAdminPage> {
                 initialValue: _annee.isEmpty ? null : _annee,
                 decoration: const InputDecoration(labelText: 'Année universitaire', border: OutlineInputBorder(), isDense: true),
                 items: [for (final a in _annees) DropdownMenuItem(value: a, child: Text(a))],
-                onChanged: (v) { if (v == null) return; setState(() => _annee = v); _charger(annee: v); },
+                onChanged: (v) {
+                  if (v == null) return;
+                  setState(() {
+                    _annee = v;
+                    _niveauIds = <int>{};
+                  });
+                  // Changement d'année: réinitialiser les niveaux aux niveaux de l'année.
+                  _charger(annee: v, garderFormulaire: true);
+                },
               ),
             ),
             const SizedBox(width: 12),

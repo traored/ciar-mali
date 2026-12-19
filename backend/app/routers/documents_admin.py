@@ -172,6 +172,22 @@ def _sauver_parametres(db: Session, payload: dict, annee: str = "") -> None:
     db.commit()
 
 
+def _annee_courante(annees: list[str]) -> str:
+    """Choisit l'année universitaire courante parmi les années disponibles."""
+    if not annees:
+        return ""
+    now = datetime.now()
+    debut = now.year if now.month >= 8 else now.year - 1
+    candidate = f"{debut}-{debut + 1}"
+    if candidate in annees:
+        return candidate
+    # fallback: année contenant l'année calendaire courante, sinon la plus récente
+    for a in annees:
+        if str(now.year) in str(a):
+            return a
+    return annees[0]
+
+
 def _annees_disponibles(db: Session) -> list[str]:
     annees = {str(s.annee) for s in db.query(Semestre).all() if s.annee}
     return sorted(annees, reverse=True)
@@ -1041,23 +1057,48 @@ def generer_rapport_docx(db: Session, payload: dict) -> tuple[BytesIO, str]:
 def lire_parametres_rapport(
     annee: str = "",
     semestre: str = "tous",
-    niveaux: str = "",
+    niveaux: str | None = None,
     db: Session = Depends(get_db),
     _: object = Depends(admin_ou_gestionnaire),
 ):
-    payload = _charger_parametres(db, annee)
-    annee_eff = annee or str(payload.get("annee") or "")
-    payload["annees_disponibles"] = _annees_disponibles(db)
+    annees = _annees_disponibles(db)
+    annee_demandee = (annee or "").strip()
+    annee_eff = annee_demandee or _annee_courante(annees)
+    payload = _charger_parametres(db, annee_eff)
+    payload["annees_disponibles"] = annees
+    payload["annee"] = annee_eff or str(payload.get("annee") or "")
     payload["structure_suggeree"] = _nom_structure(db)
     semestres_annee = _semestres_annee(db, annee_eff) if annee_eff else []
     payload["semestres_disponibles"] = [{"id": s.id, "nom": s.nom, "numero": _numero_semestre(s)} for s in semestres_annee]
-    niveaux_all = db.query(Niveau).order_by(Niveau.nom.asc()).all()
+
+    niveaux_annee_ids: list[int] = []
+    if annee_eff:
+        niveaux_annee_ids = [
+            int(nid)
+            for (nid,) in (
+                db.query(Inscription.niveau_id)
+                .filter(Inscription.annee == annee_eff)
+                .distinct()
+                .all()
+            )
+            if nid
+        ]
+    niveaux_q = db.query(Niveau)
+    if niveaux_annee_ids:
+        niveaux_q = niveaux_q.filter(Niveau.id.in_(niveaux_annee_ids))
+    niveaux_all = niveaux_q.order_by(Niveau.nom.asc()).all()
+    if not niveaux_all:
+        niveaux_all = db.query(Niveau).order_by(Niveau.nom.asc()).all()
+        niveaux_annee_ids = [n.id for n in niveaux_all]
     payload["niveaux_disponibles"] = [{"id": n.id, "nom": n.nom} for n in niveaux_all]
-    niveau_ids = _normaliser_niveau_ids([x for x in niveaux.split(",") if x.strip()])
+
+    if niveaux is None:
+        # Défaut : tous les niveaux de l'année sélectionnée.
+        niveau_ids = list(niveaux_annee_ids)
+    else:
+        niveau_ids = _normaliser_niveau_ids([x for x in niveaux.split(",") if x.strip()])
     payload["semestre_filtre"] = semestre or "tous"
     payload["niveau_ids"] = niveau_ids
-    if annee:
-        payload["annee"] = annee
     # L'aperçu des stats auto est coûteux (heures par niveau, surveillances...).
     # On ne le calcule plus à l'ouverture du formulaire : il est calculé uniquement
     # lors de la génération du DOCX.
