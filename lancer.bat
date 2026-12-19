@@ -9,9 +9,9 @@ set "PY=python"
 if exist "%~dp0..\.venv\Scripts\python.exe" set "PY=%~dp0..\.venv\Scripts\python.exe"
 if exist "%~dp0backend\.venv\Scripts\python.exe" set "PY=%~dp0backend\.venv\Scripts\python.exe"
 
-"%PY%" -c "import fastapi, uvicorn" >nul 2>&1
+"%PY%" -c "import fastapi, uvicorn, sqlalchemy, pymysql, psycopg, jwt, python_multipart, dotenv, openpyxl, reportlab, docx" >nul 2>&1
 if errorlevel 1 (
-    echo Installation des dependances Python...
+    echo Installation des dependances Python ^(python-docx inclus^)...
     "%PY%" -m pip install -r requirements.txt
     if errorlevel 1 goto erreur
 )

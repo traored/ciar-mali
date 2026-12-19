@@ -9,7 +9,7 @@ from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text as sql_text
@@ -1100,6 +1100,20 @@ def generer_rapport_pedagogique(
     logger.warning("Rapport pedagogique: parametres sauvés en %.2fs", apres_params - debut)
     try:
         tampon, nom = generer_rapport_docx(db, payload)
+    except ModuleNotFoundError as exc:
+        logger.exception(
+            "Echec generation rapport pedagogique: dependance manquante (%s)",
+            exc.name,
+        )
+        if (exc.name or "").startswith("docx"):
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "python-docx n'est pas installe dans l'environnement Python local. "
+                    "Lancez: pip install -r backend/requirements.txt"
+                ),
+            ) from exc
+        raise
     except Exception:
         logger.exception(
             "Echec generation rapport pedagogique (annee=%s, %0.2fs)",
