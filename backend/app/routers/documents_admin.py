@@ -1192,9 +1192,21 @@ def lire_parametres_rapport(
         niveau_ids = _normaliser_niveau_ids([x for x in niveaux.split(",") if x.strip()])
     payload["semestre_filtre"] = semestre or "tous"
     payload["niveau_ids"] = niveau_ids
-    # L'aperçu des stats auto est coûteux (heures par niveau, surveillances...).
-    # On ne le calcule plus à l'ouverture du formulaire : il est calculé uniquement
-    # lors de la génération du DOCX.
+    # Aperçu du tableau de bord : mêmes sources que le DOCX pour rester cohérent
+    # avec le rapport généré (heures, délibérations, évaluations...).
+    try:
+        apercu = _calcul_stats(db, annee_eff, semestre or "tous", niveau_ids)
+        payload["apercu_stats"] = {
+            "nb_enseignants": apercu["nb_enseignants"],
+            "nb_inscrits": apercu["nb_inscrits"],
+            "h_prevues": apercu["h_prevues"],
+            "h_realisees": apercu["h_realisees"],
+            "taux_exec": apercu["taux_exec"],
+            "taux_reussite_global": apercu["taux_reussite_global"],
+            "nb_evals": apercu["nb_evals"],
+        }
+    except Exception:
+        payload["apercu_stats"] = {}
     return payload
 
 
