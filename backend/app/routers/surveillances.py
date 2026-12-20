@@ -1,8 +1,9 @@
 """Surveillances d'évaluations : saisie, statistiques, modèle et import Excel."""
+import csv
 import re
 import unicodedata
 from datetime import date, datetime
-from io import BytesIO
+from io import BytesIO, StringIO
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -147,6 +148,7 @@ def _requete(
     semestre_id: Optional[int] = None,
     niveau_id: Optional[int] = None,
     ecue_id: Optional[int] = None,
+    annee: str = "",
     date_debut: Optional[date] = None,
     date_fin: Optional[date] = None,
     q: str = "",
@@ -158,6 +160,8 @@ def _requete(
         requete = requete.filter(Surveillance.niveau_id == niveau_id)
     if ecue_id:
         requete = requete.filter(Surveillance.ecue_id == ecue_id)
+    if annee and annee.strip():
+        requete = requete.join(Surveillance.semestre).filter(Semestre.annee == annee.strip())
     if date_debut:
         requete = requete.filter(Surveillance.date_evaluation >= date_debut)
     if date_fin:
@@ -206,6 +210,8 @@ def _serialiser(element: Surveillance) -> dict:
         "niveau_nom": element.niveau_nom,
         "type_evaluation": element.type_evaluation,
         "duree_minutes": element.duree_minutes,
+        "heure_debut": element.heure_debut or "",
+        "heure_fin": element.heure_fin or "",
         "date_evaluation": element.date_evaluation.isoformat()
         if element.date_evaluation
         else None,
@@ -216,6 +222,8 @@ def _serialiser(element: Surveillance) -> dict:
             {
                 "id": surveillant.id,
                 "nom": surveillant.nom,
+                "prenom": (surveillant.surveillant.prenom if surveillant.surveillant else (surveillant.enseignant.prenom if surveillant.enseignant else (surveillant.nom.rsplit(' ', 1)[0] if ' ' in (surveillant.nom or '') else ''))),
+                "nom_famille": (surveillant.surveillant.nom if surveillant.surveillant else (surveillant.enseignant.nom if surveillant.enseignant else (surveillant.nom.rsplit(' ', 1)[-1] if ' ' in (surveillant.nom or '') else (surveillant.nom or '')))),
                 "enseignant_id": surveillant.enseignant_id,
                 "enseignant_nom": surveillant.enseignant_nom,
                 "surveillant_id": surveillant.surveillant_id,
@@ -318,6 +326,7 @@ def lister(
     semestre_id: Optional[int] = None,
     niveau_id: Optional[int] = None,
     ecue_id: Optional[int] = None,
+    annee: str = Query(""),
     date_debut: Optional[date] = None,
     date_fin: Optional[date] = None,
     q: str = Query(""),
@@ -325,7 +334,7 @@ def lister(
     _: Utilisateur = Depends(admin_gestionnaire_superviseur),
 ):
     elements = _requete(
-        db, semestre_id, niveau_id, ecue_id, date_debut, date_fin, q
+        db, semestre_id, niveau_id, ecue_id, annee, date_debut, date_fin, q
     ).all()
     return [_serialiser(element) for element in elements]
 
@@ -343,6 +352,8 @@ def creer(
         niveau_id=_niveau(db, payload.niveau_id, ecue),
         type_evaluation=(payload.type_evaluation or "Examen").strip() or "Examen",
         duree_minutes=payload.duree_minutes,
+        heure_debut=(payload.heure_debut or "").strip(),
+        heure_fin=(payload.heure_fin or "").strip(),
         date_evaluation=payload.date_evaluation,
         session=payload.session or 1,
         salle=(payload.salle or "").strip(),
@@ -372,7 +383,24 @@ def modifier(
         element.niveau_id = _niveau(db, payload.niveau_id, element.ecue)
     if payload.type_evaluation is not None:
         element.type_evaluation = payload.type_evaluation.strip() or "Examen"
-    if payload.duree_minutes is not None:
+    # heures
+    if payload.heure_debut is not None:
+        element.heure_debut = (payload.heure_debut or "").strip()
+    if payload.heure_fin is not None:
+        element.heure_fin = (payload.heure_fin or "").strip()
+    hd = (element.heure_debut or "").strip()
+    hf = (element.heure_fin or "").strip()
+    if bool(hd) != bool(hf):
+        raise HTTPException(400, "Renseignez l'heure de début et l'heure de fin.")
+    if hd and hf:
+        try:
+            dh = datetime.strptime(hd, "%H:%M"); df = datetime.strptime(hf, "%H:%M")
+        except ValueError:
+            raise HTTPException(400, "Format d'heure invalide (HH:MM).")
+        if dh >= df:
+            raise HTTPException(400, "L'heure de début doit être inférieure à l'heure de fin.")
+        element.duree_minutes = int((df - dh).total_seconds() // 60)
+    elif payload.duree_minutes is not None:
         if payload.duree_minutes <= 0:
             raise HTTPException(400, "La durée doit être supérieure à zéro.")
         element.duree_minutes = payload.duree_minutes
@@ -405,6 +433,22 @@ def supprimer(
 
 
 # ------------------------------------------------------------------ Statistiques
+def _nom_prenom_surveillance(surveillant) -> tuple[str, str]:
+    personne = surveillant.surveillant or surveillant.enseignant
+    if personne is not None:
+        prenom = (getattr(personne, "prenom", "") or "").strip()
+        nom = (getattr(personne, "nom", "") or "").strip()
+        if prenom or nom:
+            return prenom, nom
+    texte = (surveillant.nom or "").strip()
+    if not texte:
+        return "", ""
+    parties = texte.rsplit(" ", 1)
+    if len(parties) == 2:
+        return parties[0].strip(), parties[1].strip()
+    return "", texte
+
+
 def _calculer_statistiques(elements: list[Surveillance]) -> dict:
     """Statistiques par surveillant et par semestre (jours = dates distinctes)."""
     par_surveillant: dict[str, dict] = {}
@@ -412,6 +456,8 @@ def _calculer_statistiques(elements: list[Surveillance]) -> dict:
     jours_globaux: set[date] = set()
     minutes_globales = 0
     dates_globales: list[date] = []
+    nb_devoirs = 0
+    nb_examens = 0
 
     for element in elements:
         jour = element.date_evaluation
@@ -420,6 +466,11 @@ def _calculer_statistiques(elements: list[Surveillance]) -> dict:
             dates_globales.append(jour)
         minutes = element.duree_minutes or 0
         minutes_globales += minutes
+        type_eval = _cle(element.type_evaluation)
+        if type_eval.startswith("examen"):
+            nb_examens += 1
+        elif type_eval.startswith("devoir"):
+            nb_devoirs += 1
 
         cle_semestre = element.semestre_id
         semestre = par_semestre.setdefault(
@@ -445,11 +496,14 @@ def _calculer_statistiques(elements: list[Surveillance]) -> dict:
             nom = (surveillant.nom or "").strip()
             if not nom:
                 continue
+            prenom, nom_famille = _nom_prenom_surveillance(surveillant)
             cle = _cle_nom(nom)
             entree = par_surveillant.setdefault(
                 cle,
                 {
                     "nom": nom,
+                    "prenom": prenom,
+                    "nom_famille": nom_famille,
                     "nombre_surveillances": 0,
                     "duree_minutes": 0,
                     "dates": set(),
@@ -479,7 +533,13 @@ def _calculer_statistiques(elements: list[Surveillance]) -> dict:
 
             detail = semestre["surveillants"].setdefault(
                 cle,
-                {"nom": nom, "nombre_surveillances": 0, "dates": set()},
+                {
+                    "nom": nom,
+                    "prenom": prenom,
+                    "nom_famille": nom_famille,
+                    "nombre_surveillances": 0,
+                    "dates": set(),
+                },
             )
             detail["nombre_surveillances"] += 1
             if jour:
@@ -490,6 +550,8 @@ def _calculer_statistiques(elements: list[Surveillance]) -> dict:
         liste_surveillants.append(
             {
                 "nom": entree["nom"],
+                "prenom": entree.get("prenom", ""),
+                "nom_famille": entree.get("nom_famille", ""),
                 "nombre_surveillances": entree["nombre_surveillances"],
                 "nombre_jours": len(entree["dates"]),
                 "duree_minutes": entree["duree_minutes"],
@@ -517,6 +579,8 @@ def _calculer_statistiques(elements: list[Surveillance]) -> dict:
         surveillants = [
             {
                 "nom": detail["nom"],
+                "prenom": detail.get("prenom", ""),
+                "nom_famille": detail.get("nom_famille", ""),
                 "nombre_surveillances": detail["nombre_surveillances"],
                 "nombre_jours": len(detail["dates"]),
             }
@@ -547,6 +611,8 @@ def _calculer_statistiques(elements: list[Surveillance]) -> dict:
             "surveillants": len(par_surveillant),
             "jours": len(jours_globaux),
             "duree_minutes": minutes_globales,
+            "devoirs": nb_devoirs,
+            "examens": nb_examens,
             "premiere_date": min(dates_globales).isoformat()
             if dates_globales
             else None,
@@ -564,6 +630,7 @@ def statistiques(
     semestre_id: Optional[int] = None,
     niveau_id: Optional[int] = None,
     ecue_id: Optional[int] = None,
+    annee: str = Query(""),
     date_debut: Optional[date] = None,
     date_fin: Optional[date] = None,
     q: str = Query(""),
@@ -572,7 +639,7 @@ def statistiques(
 ):
     """Statistiques par surveillant et par semestre (jours = dates distinctes)."""
     elements = _requete(
-        db, semestre_id, niveau_id, ecue_id, date_debut, date_fin, q
+        db, semestre_id, niveau_id, ecue_id, annee, date_debut, date_fin, q
     ).all()
     return _calculer_statistiques(elements)
 
@@ -582,6 +649,7 @@ def exporter_statistiques(
     semestre_id: Optional[int] = None,
     niveau_id: Optional[int] = None,
     ecue_id: Optional[int] = None,
+    annee: str = Query(""),
     date_debut: Optional[date] = None,
     date_fin: Optional[date] = None,
     q: str = Query(""),
@@ -590,7 +658,7 @@ def exporter_statistiques(
 ):
     """Export Excel des statistiques de surveillances."""
     elements = _requete(
-        db, semestre_id, niveau_id, ecue_id, date_debut, date_fin, q
+        db, semestre_id, niveau_id, ecue_id, annee, date_debut, date_fin, q
     ).all()
     donnees = _calculer_statistiques(elements)
     return _flux_classeur(_classeur_statistiques(donnees), "statistiques_surveillances.xlsx")
@@ -626,14 +694,17 @@ def modele(
         "Niveau",
         "Semestre",
         "Type d'évaluation",
+        "Heure début",
+        "Heure fin",
         "Durée (min)",
         "Date",
-        "Surveillants",
+        "Prénom(s) surveillant(s)",
+        "Nom(s) surveillant(s)",
         "Salle",
         "Observation",
         "Session",
     ]
-    _entetes_modele(feuille, entetes, [18, 22, 24, 20, 14, 14, 46, 16, 34, 10])
+    _entetes_modele(feuille, entetes, [18, 22, 24, 20, 12, 12, 12, 14, 28, 28, 16, 34, 10])
 
     aide = classeur.create_sheet("Lisez-moi")
     aide["A1"] = "Modèle d'importation des surveillances"
@@ -645,15 +716,17 @@ def modele(
         "Niveau : facultatif ; il est déduit de l'ECUE lorsqu'il est vide.",
         "Semestre : facultatif ; il est déduit de l'ECUE. Si le code ECUE existe dans plusieurs semestres, précisez le nom et l'année (ex. Semestre 1 2026-2027).",
         "Type d'évaluation : Examen, Devoir, Contrôle continu, TP, Oral, Projet ou Rattrapage.",
-        "Durée : en minutes (120), ou au format 2h, 1h30.",
+        "Heure début / Heure fin : au format HH:MM (ex. 08:00 et 10:00). La durée (min) est calculée automatiquement et l'heure de début doit être inférieure à l'heure de fin.",
+        "Durée : en minutes (120), ou au format 2h, 1h30. Facultatif si les heures sont renseignées.",
         "Date : JJ/MM/AAAA (une date Excel est également acceptée).",
-        "Surveillants : plusieurs noms séparés par ; | ou /. Exemple : M. DIARRA ; Mme TRAORÉ.",
+        "Prénom(s) surveillant(s) et Nom(s) surveillant(s) : une colonne par information, plusieurs valeurs séparées par ; | ou / (ex. « Aminata ; Boubacar » et « DIARRA ; TRAORÉ »).",
+        "Compatibilité : l'ancienne colonne unique « Surveillants » reste acceptée avec des noms complets séparés par ; | ou /.",
         "La feuille « Surveillants » liste le registre des surveillants et les enseignants disponibles.",
         "Session : 1 (session normale) ou 2 (rattrapage). Vide = 1.",
         "Ré-importer une même surveillance (même ECUE, même date, même type et même session) met à jour ses informations au lieu de la dupliquer.",
         "",
         "Exemple de ligne :",
-        "INF101 | Licence 1 Informatique | Semestre 1 · 2026-2027 | Examen | 120 | 15/01/2027 | M. DIARRA ; Mme TRAORÉ | Amphi A | — | 1",
+        "INF101 | Licence 1 Informatique | Semestre 1 · 2026-2027 | Examen | 08:00 | 10:00 | 120 | 15/01/2027 | Aminata ; Boubacar | DIARRA ; TRAORÉ | Amphi A | — | 1",
     ]
     for index, texte in enumerate(instructions, start=3):
         aide.cell(row=index, column=1, value=texte)
@@ -756,6 +829,8 @@ def _classeur_statistiques(donnees: dict) -> Workbook:
     _entetes_modele(feuille, ["Indicateur", "Valeur"], [42, 24])
     lignes = [
         ("Surveillances", resume["surveillances"]),
+        ("Devoirs", resume.get("devoirs", 0)),
+        ("Examens", resume.get("examens", 0)),
         ("Surveillants", resume["surveillants"]),
         ("Jours de surveillance", resume["jours"]),
         ("Durée totale", _duree_texte(resume["duree_minutes"])),
@@ -770,7 +845,8 @@ def _classeur_statistiques(donnees: dict) -> Workbook:
     _entetes_modele(
         par_surveillant,
         [
-            "Surveillant",
+            "Prénom",
+            "Nom",
             "Surveillances",
             "Jours",
             "Durée",
@@ -779,12 +855,13 @@ def _classeur_statistiques(donnees: dict) -> Workbook:
             "ECUE",
             "Niveaux",
         ],
-        [34, 14, 10, 12, 12, 14, 40, 34],
+        [20, 20, 14, 10, 12, 12, 14, 40, 34],
     )
     for ligne in donnees["par_surveillant"]:
         par_surveillant.append(
             [
-                ligne["nom"],
+                ligne.get("prenom", ""),
+                ligne.get("nom_famille", "") or ligne.get("nom", ""),
                 ligne["nombre_surveillances"],
                 ligne["nombre_jours"],
                 _duree_texte(ligne["duree_minutes"]),
@@ -827,8 +904,8 @@ def _classeur_statistiques(donnees: dict) -> Workbook:
     detail = classeur.create_sheet("Surveillants par semestre")
     _entetes_modele(
         detail,
-        ["Semestre", "Année", "Surveillant", "Surveillances", "Jours"],
-        [18, 14, 34, 14, 10],
+        ["Semestre", "Année", "Prénom", "Nom", "Surveillances", "Jours"],
+        [18, 14, 24, 24, 14, 10],
     )
     for semestre in donnees["par_semestre"]:
         for surveillant in semestre["surveillants"]:
@@ -836,7 +913,8 @@ def _classeur_statistiques(donnees: dict) -> Workbook:
                 [
                     semestre["semestre_nom"],
                     semestre["annee"],
-                    surveillant["nom"],
+                    surveillant.get("prenom", ""),
+                    surveillant.get("nom_famille", "") or surveillant["nom"],
                     surveillant["nombre_surveillances"],
                     surveillant["nombre_jours"],
                 ]
@@ -871,6 +949,7 @@ def exporter_surveillances(
     semestre_id: Optional[int] = None,
     niveau_id: Optional[int] = None,
     ecue_id: Optional[int] = None,
+    annee: str = Query(""),
     date_debut: Optional[date] = None,
     date_fin: Optional[date] = None,
     q: str = Query(""),
@@ -879,7 +958,7 @@ def exporter_surveillances(
 ):
     """Export Excel de la liste des surveillances filtrées."""
     elements = _requete(
-        db, semestre_id, niveau_id, ecue_id, date_debut, date_fin, q
+        db, semestre_id, niveau_id, ecue_id, annee, date_debut, date_fin, q
     ).all()
     elements.sort(key=lambda element: (element.date_evaluation, element.id))
 
@@ -896,17 +975,96 @@ def exporter_surveillances(
             "Semestre",
             "Année",
             "Type d'évaluation",
+            "Heure début",
+            "Heure fin",
             "Durée (min)",
             "Durée",
             "Session",
             "Salle",
-            "Surveillants",
+            "Prénom(s) surveillant(s)",
+            "Nom(s) surveillant(s)",
             "Observation",
         ],
-        [12, 14, 40, 24, 16, 14, 18, 12, 10, 9, 16, 46, 34],
+        [12, 14, 40, 24, 16, 14, 18, 12, 12, 12, 10, 9, 16, 28, 28, 34],
     )
     for element in elements:
+        prenoms = []
+        noms = []
+        for sv in element.surveillants:
+            pr, nm = _nom_prenom_surveillance(sv)
+            prenoms.append(pr)
+            noms.append(nm or (sv.nom or ""))
         feuille.append(
+            [
+                element.date_evaluation.strftime("%d/%m/%Y") if element.date_evaluation else "",
+                element.ecue_code,
+                element.ecue_nom,
+                element.niveau_nom,
+                element.semestre_nom,
+                element.annee,
+                element.type_evaluation,
+                element.heure_debut or "",
+                element.heure_fin or "",
+                element.duree_minutes,
+                _duree_texte(element.duree_minutes),
+                element.session,
+                element.salle or "",
+                " ; ".join(prenoms),
+                " ; ".join(noms),
+                element.observation or "",
+            ]
+        )
+    feuille.auto_filter.ref = feuille.dimensions
+    return _flux_classeur(classeur, "surveillances.xlsx")
+
+
+@router.get("/exporter-csv")
+def exporter_surveillances_csv(
+    semestre_id: Optional[int] = None,
+    niveau_id: Optional[int] = None,
+    ecue_id: Optional[int] = None,
+    annee: str = Query(""),
+    date_debut: Optional[date] = None,
+    date_fin: Optional[date] = None,
+    q: str = Query(""),
+    db: Session = Depends(get_db),
+    _: Utilisateur = Depends(admin_gestionnaire_superviseur),
+):
+    """Export CSV des surveillances filtrées (séparateur « ; », BOM UTF-8)."""
+    elements = _requete(
+        db, semestre_id, niveau_id, ecue_id, annee, date_debut, date_fin, q
+    ).all()
+    elements.sort(key=lambda element: (element.date_evaluation, element.id))
+    sortie = StringIO()
+    sortie.write("\ufeff")
+    ecrivain = csv.writer(sortie, delimiter=";", lineterminator="\n")
+    ecrivain.writerow(
+        [
+            "Date",
+            "ECUE",
+            "Intitulé ECUE",
+            "Niveau",
+            "Semestre",
+            "Année",
+            "Type d'évaluation",
+            "Heure début",
+            "Heure fin",
+            "Durée (min)",
+            "Session",
+            "Salle",
+            "Prénom(s) surveillant(s)",
+            "Nom(s) surveillant(s)",
+            "Observation",
+        ]
+    )
+    for element in elements:
+        prenoms = []
+        noms = []
+        for sv in element.surveillants:
+            pr, nm = _nom_prenom_surveillance(sv)
+            prenoms.append(pr)
+            noms.append(nm or (sv.nom or ""))
+        ecrivain.writerow(
             [
                 element.date_evaluation.strftime("%d/%m/%Y")
                 if element.date_evaluation
@@ -917,16 +1075,21 @@ def exporter_surveillances(
                 element.semestre_nom,
                 element.annee,
                 element.type_evaluation,
+                element.heure_debut or "",
+                element.heure_fin or "",
                 element.duree_minutes,
-                _duree_texte(element.duree_minutes),
                 element.session,
                 element.salle or "",
-                element.surveillants_texte,
+                " ; ".join(prenoms),
+                " ; ".join(noms),
                 element.observation or "",
             ]
         )
-    feuille.auto_filter.ref = feuille.dimensions
-    return _flux_classeur(classeur, "surveillances.xlsx")
+    return StreamingResponse(
+        iter([sortie.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="surveillances.csv"'},
+    )
 
 
 # ------------------------------------------------------------------ Import Excel
@@ -1121,7 +1284,21 @@ async def importer(
                 _texte(valeur(ligne, "Type d'évaluation", "Type evaluation", "Type"))
                 or "Examen"
             )
-            duree = _duree_minutes(valeur(ligne, "Durée (min)", "Duree", "Durée"))
+            heure_debut = _texte(valeur(ligne, "Heure début", "Heure debut", "Début", "Debut"))
+            heure_fin = _texte(valeur(ligne, "Heure fin", "Fin"))
+            duree_val = valeur(ligne, "Durée (min)", "Duree", "Durée")
+            if heure_debut or heure_fin:
+                if not (heure_debut and heure_fin):
+                    raise ValueError("Renseignez l'heure de début et l'heure de fin.")
+                try:
+                    dh = datetime.strptime(heure_debut, "%H:%M"); df = datetime.strptime(heure_fin, "%H:%M")
+                except ValueError:
+                    raise ValueError("Format d'heure invalide (HH:MM).")
+                if dh >= df:
+                    raise ValueError("L'heure de début doit être inférieure à l'heure de fin.")
+                duree = int((df - dh).total_seconds() // 60)
+            else:
+                duree = _duree_minutes(duree_val)
             try:
                 session = int(float(_texte(valeur(ligne, "Session")) or 1))
             except ValueError:
@@ -1129,9 +1306,21 @@ async def importer(
             salle = _texte(valeur(ligne, "Salle"))
             observation = _texte(valeur(ligne, "Observation", "Observations"))
 
-            noms_surveillants = _decouper_surveillants(
-                valeur(ligne, "Surveillants", "Surveillant", "Noms des surveillants")
-            )
+            prenoms_s = _decouper_surveillants(valeur(ligne, "Prénom(s) surveillant(s)", "Prenom(s) surveillant(s)", "Prénom surveillant", "Prenom surveillant"))
+            noms_s = _decouper_surveillants(valeur(ligne, "Nom(s) surveillant(s)", "Nom surveillant", "Noms surveillant"))
+            noms_surveillants = []
+            if prenoms_s or noms_s:
+                n = max(len(prenoms_s), len(noms_s))
+                for i in range(n):
+                    pr = prenoms_s[i] if i < len(prenoms_s) else ""
+                    nm = noms_s[i] if i < len(noms_s) else ""
+                    nom_complet = f"{pr} {nm}".strip()
+                    if nom_complet:
+                        noms_surveillants.append(nom_complet)
+            else:
+                noms_surveillants = _decouper_surveillants(
+                    valeur(ligne, "Surveillants", "Surveillant", "Noms des surveillants")
+                )
             if not noms_surveillants:
                 raise ValueError("Indiquez au moins un surveillant")
 
@@ -1161,6 +1350,8 @@ async def importer(
             element.semestre_id = ecue.semestre_id
             element.niveau_id = niveau_id
             element.duree_minutes = duree
+            element.heure_debut = heure_debut if (heure_debut or heure_fin) else (element.heure_debut or "")
+            element.heure_fin = heure_fin if (heure_debut or heure_fin) else (element.heure_fin or "")
             element.salle = salle
             element.observation = observation
 

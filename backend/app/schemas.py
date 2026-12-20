@@ -900,6 +900,8 @@ class SurveillanceCreate(BaseModel):
     niveau_id: Optional[int] = None
     type_evaluation: str = "Examen"
     duree_minutes: int = 120
+    heure_debut: str = ""
+    heure_fin: str = ""
     date_evaluation: date
     session: int = 1
     salle: str = ""
@@ -914,7 +916,7 @@ class SurveillanceCreate(BaseModel):
         return valeur
 
     @model_validator(mode="after")
-    def _au_moins_un_surveillant(self):
+    def _valider(self):
         noms = [s.nom.strip() for s in self.surveillants if s.nom.strip()]
         if (
             not noms
@@ -922,6 +924,21 @@ class SurveillanceCreate(BaseModel):
             and not any(s.surveillant_id for s in self.surveillants)
         ):
             raise ValueError("Indiquez au moins un surveillant.")
+        hd = (self.heure_debut or "").strip()
+        hf = (self.heure_fin or "").strip()
+        if bool(hd) != bool(hf):
+            raise ValueError("Renseignez l'heure de début et l'heure de fin.")
+        if hd and hf:
+            try:
+                dh = datetime.strptime(hd, "%H:%M")
+                df = datetime.strptime(hf, "%H:%M")
+            except ValueError:
+                raise ValueError("Format d'heure invalide (HH:MM).")
+            if dh >= df:
+                raise ValueError("L'heure de début doit être inférieure à l'heure de fin.")
+            self.duree_minutes = int((df - dh).total_seconds() // 60)
+            self.heure_debut = hd
+            self.heure_fin = hf
         return self
 
 
@@ -930,6 +947,8 @@ class SurveillanceUpdate(BaseModel):
     niveau_id: Optional[int] = None
     type_evaluation: Optional[str] = None
     duree_minutes: Optional[int] = None
+    heure_debut: Optional[str] = None
+    heure_fin: Optional[str] = None
     date_evaluation: Optional[date] = None
     session: Optional[int] = None
     salle: Optional[str] = None

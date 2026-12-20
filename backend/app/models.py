@@ -1069,6 +1069,8 @@ class Surveillance(Base):
     )
     type_evaluation = Column(String(40), nullable=False, default="Examen")
     duree_minutes = Column(Integer, nullable=False, default=120)
+    heure_debut = Column(String(10), default="")
+    heure_fin = Column(String(10), default="")
     date_evaluation = Column(Date, nullable=False, index=True)
     session = Column(Integer, nullable=False, default=1)
     salle = Column(String(120), default="")

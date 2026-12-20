@@ -32,9 +32,31 @@ RACINE = Path(__file__).resolve().parent.parent
 BUILD_WEB = RACINE.parent / "frontend" / "build" / "web"
 
 
+def _migrer_surveillance_heures():
+    from sqlalchemy import text
+    from .database import engine
+    stmts = [
+        "ALTER TABLE surveillances ADD COLUMN IF NOT EXISTS heure_debut VARCHAR(10) DEFAULT ''",
+        "ALTER TABLE surveillances ADD COLUMN IF NOT EXISTS heure_fin VARCHAR(10) DEFAULT ''",
+    ]
+    try:
+        with engine.begin() as conn:
+            for stmt in stmts:
+                try:
+                    conn.execute(text(stmt))
+                except Exception:
+                    try:
+                        conn.execute(text(stmt.replace(" ADD COLUMN IF NOT EXISTS ", " ADD COLUMN ")))
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+
+
 @asynccontextmanager
 async def cycle_de_vie(_app: FastAPI):
     initialiser_base()
+    _migrer_surveillance_heures()
     yield
 
 
@@ -105,7 +127,7 @@ def sante():
     return {
         "statut": "ok",
         "application": "Gestion des emplois du temps universitaires",
-        "version": "2026-12-19-resultats-passages-export-csv1",
+        "version": "2026-12-20-surveillances-annee-heures-noms1",
     }
 
 

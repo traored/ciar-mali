@@ -35,6 +35,7 @@ class _SurveillancesPageState extends State<SurveillancesPage> {
   final TextEditingController _recherche = TextEditingController();
   int? _semestreId;
   int? _niveauId;
+  String? _annee;
   int _onglet = 0;
   bool _initialise = false;
   bool _chargement = false;
@@ -70,6 +71,7 @@ class _SurveillancesPageState extends State<SurveillancesPage> {
   Map<String, dynamic> _parametres() => {
     if (_semestreId != null) 'semestre_id': _semestreId,
     if (_niveauId != null) 'niveau_id': _niveauId,
+    if (_annee != null && _annee!.trim().isNotEmpty) 'annee': _annee,
     if (_recherche.text.trim().isNotEmpty) 'q': _recherche.text.trim(),
   };
 
@@ -121,20 +123,32 @@ class _SurveillancesPageState extends State<SurveillancesPage> {
   Future<void> _exporter(String type) async {
     final app = context.read<AppState>();
     final statistiques = type == 'statistiques';
+    final csv = type == 'csv';
     setState(() => _telechargement = true);
     try {
       final contenu = await app.api.octets(
         statistiques
             ? '/surveillances/statistiques/exporter'
-            : '/surveillances/exporter',
+            : csv
+                ? '/surveillances/exporter-csv'
+                : '/surveillances/exporter',
         _parametres(),
       );
       telechargerOctets(
         contenu,
-        statistiques ? 'statistiques_surveillances.xlsx' : 'surveillances.xlsx',
-        _mimeXlsx,
+        statistiques
+            ? 'statistiques_surveillances.xlsx'
+            : csv
+                ? 'surveillances.csv'
+                : 'surveillances.xlsx',
+        csv ? 'text/csv; charset=utf-8' : _mimeXlsx,
       );
-      if (mounted) afficherMessage(context, 'Export Excel téléchargé');
+      if (mounted) {
+        afficherMessage(
+          context,
+          csv ? 'Export CSV téléchargé' : 'Export Excel téléchargé',
+        );
+      }
     } catch (e) {
       if (mounted) afficherMessage(context, e.toString(), erreur: true);
     } finally {
@@ -233,10 +247,22 @@ class _SurveillancesPageState extends State<SurveillancesPage> {
                   label: const Text('Importer'),
                 ),
                 PopupMenuButton<String>(
-                  tooltip: 'Exporter en Excel',
+                  tooltip: 'Exporter',
                   enabled: !_telechargement,
                   onSelected: _exporter,
                   itemBuilder: (context) => const [
+                    PopupMenuItem(
+                      value: 'csv',
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.description_outlined, size: 18),
+                        title: Text(
+                          'Surveillances (CSV)',
+                          style: TextStyle(fontSize: 13),
+                        ),
+                      ),
+                    ),
                     PopupMenuItem(
                       value: 'surveillances',
                       child: ListTile(
@@ -343,9 +369,42 @@ class _SurveillancesPageState extends State<SurveillancesPage> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           SizedBox(
+            width: 190,
+            child: DropdownButtonFormField<String?>(
+              key: ValueKey<String>('filtre-annee-$_annee'),
+              initialValue: _annee,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Année universitaire',
+                isDense: true,
+              ),
+              items: [
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('Toutes les années'),
+                ),
+                for (final annee in ({for (final s in app.semestres) '${s['annee'] ?? ''}'}.where((a) => a.trim().isNotEmpty).toList()..sort((a, b) => b.compareTo(a))))
+                  DropdownMenuItem<String?>(
+                    value: annee,
+                    child: Text(annee, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                  ),
+              ],
+              onChanged: (valeur) {
+                setState(() {
+                  _annee = valeur;
+                  if (_semestreId != null && _annee != null) {
+                    final ok = app.semestres.any((s) => s['id'] == _semestreId && '${s['annee']}' == _annee);
+                    if (!ok) _semestreId = null;
+                  }
+                });
+                _charger();
+              },
+            ),
+          ),
+          SizedBox(
             width: 240,
             child: DropdownButtonFormField<int?>(
-              key: ValueKey<String>('filtre-semestre-$_semestreId'),
+              key: ValueKey<String>('filtre-semestre-$_semestreId-$_annee'),
               initialValue: _semestreId,
               isExpanded: true,
               decoration: const InputDecoration(
@@ -357,11 +416,11 @@ class _SurveillancesPageState extends State<SurveillancesPage> {
                   value: null,
                   child: Text('Tous les semestres'),
                 ),
-                for (final semestre in app.semestres)
+                for (final semestre in app.semestres.where((s) => _annee == null || '${s['annee']}' == _annee))
                   DropdownMenuItem<int?>(
                     value: semestre['id'] as int,
                     child: Text(
-                      '${semestre['nom']} · ${semestre['annee']}',
+                      '${semestre['nom']} — ${semestre['annee']}',
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 13),
                     ),
@@ -471,7 +530,8 @@ class _SurveillancesPageState extends State<SurveillancesPage> {
               DataColumn(label: Text('Semestre')),
               DataColumn(label: Text('Type')),
               DataColumn(label: Text('Durée')),
-              DataColumn(label: Text('Surveillants')),
+              DataColumn(label: Text('Prénom surveillant')),
+              DataColumn(label: Text('Nom surveillant')),
               DataColumn(label: Text('Salle')),
               DataColumn(label: Text('Actions')),
             ],
@@ -541,7 +601,24 @@ class _SurveillancesPageState extends State<SurveillancesPage> {
                             for (final surveillant
                                 in (element['surveillants'] as List? ??
                                     const []))
-                              _puceNom('${surveillant['nom'] ?? ''}'),
+                              if ('${surveillant['prenom'] ?? ''}'.trim().isNotEmpty)
+                                _puceNom('${surveillant['prenom']}'),
+                          ],
+                        ),
+                      ),
+                    ),
+                    DataCell(
+                      SizedBox(
+                        width: 230,
+                        child: Wrap(
+                          spacing: 4,
+                          runSpacing: 4,
+                          children: [
+                            for (final surveillant
+                                in (element['surveillants'] as List? ??
+                                    const []))
+                              if ('${surveillant['nom_famille'] ?? ''}'.trim().isNotEmpty)
+                                _puceNom('${surveillant['nom_famille']}'),
                           ],
                         ),
                       ),
@@ -653,6 +730,24 @@ class _SurveillancesPageState extends State<SurveillancesPage> {
             SizedBox(
               width: 220,
               child: CarteIndicateur(
+                libelle: 'Devoirs',
+                valeur: '${resume['devoirs'] ?? 0}',
+                icone: Icons.edit_note_outlined,
+                couleur: AppCouleurs.violet,
+              ),
+            ),
+            SizedBox(
+              width: 220,
+              child: CarteIndicateur(
+                libelle: 'Examens',
+                valeur: '${resume['examens'] ?? 0}',
+                icone: Icons.assignment_outlined,
+                couleur: AppCouleurs.ambre,
+              ),
+            ),
+            SizedBox(
+              width: 220,
+              child: CarteIndicateur(
                 libelle: 'Surveillants',
                 valeur: '${resume['surveillants'] ?? 0}',
                 icone: Icons.groups_outlined,
@@ -702,7 +797,8 @@ class _SurveillancesPageState extends State<SurveillancesPage> {
                     child: DataTable(
                       showCheckboxColumn: false,
                       columns: const [
-                        DataColumn(label: Text('Surveillant')),
+                        DataColumn(label: Text('Prénom')),
+                        DataColumn(label: Text('Nom')),
                         DataColumn(label: Text('Jours'), numeric: true),
                         DataColumn(label: Text('Surveillances'), numeric: true),
                         DataColumn(label: Text('Durée'), numeric: true),
@@ -715,10 +811,14 @@ class _SurveillancesPageState extends State<SurveillancesPage> {
                             cells: [
                               DataCell(
                                 Text(
-                                  '${ligne['nom'] ?? '—'}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  '${ligne['prenom'] ?? ''}',
+                                  style: const TextStyle(fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                              DataCell(
+                                Text(
+                                  '${ligne['nom_famille'] ?? ligne['nom'] ?? ''}',
+                                  style: const TextStyle(fontWeight: FontWeight.w600),
                                 ),
                               ),
                               DataCell(
@@ -855,6 +955,8 @@ class _DialogueSurveillance extends StatefulWidget {
 
 class _DialogueSurveillanceState extends State<_DialogueSurveillance> {
   final TextEditingController _duree = TextEditingController(text: '120');
+  final TextEditingController _heureDebut = TextEditingController();
+  final TextEditingController _heureFin = TextEditingController();
   final TextEditingController _salle = TextEditingController();
   final TextEditingController _observation = TextEditingController();
   final TextEditingController _saisieSurveillant = TextEditingController();
@@ -862,6 +964,8 @@ class _DialogueSurveillanceState extends State<_DialogueSurveillance> {
 
   int? _ecueId;
   int? _niveauId;
+  int? _filtreSemestreId;
+  String? _filtreAnnee;
   String _type = 'Examen';
   int _session = 1;
   DateTime? _date;
@@ -872,6 +976,8 @@ class _DialogueSurveillanceState extends State<_DialogueSurveillance> {
   void initState() {
     super.initState();
     final element = widget.element;
+    _filtreAnnee = widget.app.anneeCourante;
+    _filtreSemestreId = widget.app.semestreId;
     if (element == null) return;
     _ecueId = element['ecue_id'] as int?;
     _niveauId = element['niveau_id'] as int?;
@@ -879,8 +985,12 @@ class _DialogueSurveillanceState extends State<_DialogueSurveillance> {
     _session = (element['session'] as num?)?.toInt() ?? 1;
     _date = DateTime.tryParse('${element['date_evaluation'] ?? ''}');
     _duree.text = '${(element['duree_minutes'] as num?)?.toInt() ?? 120}';
+    _heureDebut.text = '${element['heure_debut'] ?? ''}';
+    _heureFin.text = '${element['heure_fin'] ?? ''}';
     _salle.text = '${element['salle'] ?? ''}';
     _observation.text = '${element['observation'] ?? ''}';
+    _filtreSemestreId = element['semestre_id'] as int? ?? _filtreSemestreId;
+    _filtreAnnee = (element['annee'] as String?)?.trim().isNotEmpty == true ? '${element['annee']}' : _filtreAnnee;
     for (final surveillant in (element['surveillants'] as List? ?? const [])) {
       _surveillants.add({
         'nom': '${surveillant['nom'] ?? ''}',
@@ -893,6 +1003,8 @@ class _DialogueSurveillanceState extends State<_DialogueSurveillance> {
   @override
   void dispose() {
     _duree.dispose();
+    _heureDebut.dispose();
+    _heureFin.dispose();
     _salle.dispose();
     _observation.dispose();
     _saisieSurveillant.dispose();
@@ -975,22 +1087,62 @@ class _DialogueSurveillanceState extends State<_DialogueSurveillance> {
     if (choisie != null) setState(() => _date = choisie);
   }
 
+  int? _calculerDuree() {
+    final hd = _heureDebut.text.trim();
+    final hf = _heureFin.text.trim();
+    if (hd.isEmpty || hf.isEmpty) return int.tryParse(_duree.text.trim());
+    final p1 = hd.split(':');
+    final p2 = hf.split(':');
+    if (p1.length != 2 || p2.length != 2) return null;
+    final h1 = int.tryParse(p1[0]); final m1 = int.tryParse(p1[1]);
+    final h2 = int.tryParse(p2[0]); final m2 = int.tryParse(p2[1]);
+    if ([h1, m1, h2, m2].any((v) => v == null)) return null;
+    return (h2! * 60 + m2!) - (h1! * 60 + m1!);
+  }
+
+  void _majDuree() {
+    final d = _calculerDuree();
+    final hd = _heureDebut.text.trim();
+    final hf = _heureFin.text.trim();
+    const messageHeures = "L'heure de début doit être inférieure à l'heure de fin.";
+    setState(() {
+      if (hd.isNotEmpty && hf.isNotEmpty && d != null && d > 0) {
+        _duree.text = '$d';
+        if (_erreur == messageHeures) _erreur = null;
+      } else if (hd.isNotEmpty && hf.isNotEmpty && d != null && d <= 0) {
+        _erreur = messageHeures;
+      } else if ((hd.isEmpty || hf.isEmpty) && _erreur == messageHeures) {
+        _erreur = null;
+      }
+    });
+  }
+
   Future<void> _enregistrer() async {
     if (_ecueId == null) {
-      setState(() => _erreur = 'Sélectionnez une ECUE.');
+      setState(() => _erreur = "Sélectionnez une ECUE.");
       return;
     }
     if (_date == null) {
-      setState(() => _erreur = 'Choisissez la date de la surveillance.');
+      setState(() => _erreur = "Choisissez la date de la surveillance.");
       return;
     }
     if (_surveillants.isEmpty) {
-      setState(() => _erreur = 'Ajoutez au moins un surveillant.');
+      setState(() => _erreur = "Ajoutez au moins un surveillant.");
       return;
     }
-    final duree = int.tryParse(_duree.text.trim());
-    if (duree == null || duree <= 0) {
-      setState(() => _erreur = 'Indiquez une durée en minutes (ex. 120).');
+    final hd = _heureDebut.text.trim();
+    final hf = _heureFin.text.trim();
+    if (hd.isEmpty || hf.isEmpty) {
+      setState(() => _erreur = "Renseignez l'heure de début et l'heure de fin.");
+      return;
+    }
+    final duree = _calculerDuree();
+    if (duree == null) {
+      setState(() => _erreur = "Format d'heure invalide (HH:MM).");
+      return;
+    }
+    if (duree <= 0) {
+      setState(() => _erreur = "L'heure de début doit être inférieure à l'heure de fin.");
       return;
     }
     setState(() {
@@ -1002,6 +1154,8 @@ class _DialogueSurveillanceState extends State<_DialogueSurveillance> {
       'niveau_id': _niveauId,
       'type_evaluation': _type,
       'duree_minutes': duree,
+      'heure_debut': hd,
+      'heure_fin': hf,
       'date_evaluation': _date!.toIso8601String().split('T').first,
       'session': _session,
       'salle': _salle.text.trim(),
@@ -1059,6 +1213,8 @@ class _DialogueSurveillanceState extends State<_DialogueSurveillance> {
                 ),
                 const SizedBox(height: 12),
               ],
+              _champFiltresECUE(),
+              const SizedBox(height: 10),
               Wrap(
                 spacing: 14,
                 runSpacing: 14,
@@ -1067,6 +1223,8 @@ class _DialogueSurveillanceState extends State<_DialogueSurveillance> {
                   SizedBox(width: 310, child: _champNiveau()),
                   SizedBox(width: 310, child: _champSemestre()),
                   SizedBox(width: 310, child: _champType()),
+                  SizedBox(width: 310, child: _champHeureDebut()),
+                  SizedBox(width: 310, child: _champHeureFin()),
                   SizedBox(width: 310, child: _champDuree()),
                   SizedBox(width: 310, child: _champSession()),
                   SizedBox(width: 310, child: _champDate()),
@@ -1104,11 +1262,74 @@ class _DialogueSurveillanceState extends State<_DialogueSurveillance> {
     );
   }
 
+  Widget _champFiltresECUE() {
+    final semestres = [...widget.app.semestres];
+    if (_filtreAnnee != null) {
+      semestres.retainWhere((s) => '${s['annee']}' == _filtreAnnee);
+    }
+    return Wrap(
+      spacing: 12,
+      runSpacing: 12,
+      children: [
+        SizedBox(
+          width: 300,
+          child: DropdownButtonFormField<String?>(
+            key: ValueKey<String>('f-ecue-annee-$_filtreAnnee'),
+            initialValue: _filtreAnnee,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Année (ECUE)', isDense: true),
+            items: [
+              const DropdownMenuItem<String?>(value: null, child: Text('Toutes les années')),
+              for (final a in ({for (final s in widget.app.semestres) '${s['annee'] ?? ''}'}.where((x) => x.trim().isNotEmpty).toList()..sort((x, y) => y.compareTo(x))))
+                DropdownMenuItem<String?>(value: a, child: Text(a)),
+            ],
+            onChanged: (v) => setState(() {
+              _filtreAnnee = v;
+              if (_filtreSemestreId != null && v != null) {
+                final ok = widget.app.semestres.any((s) => s['id'] == _filtreSemestreId && '${s['annee']}' == v);
+                if (!ok) _filtreSemestreId = null;
+              }
+              _ecueId = null;
+              _niveauId = null;
+            }),
+          ),
+        ),
+        SizedBox(
+          width: 300,
+          child: DropdownButtonFormField<int?>(
+            key: ValueKey<String>('f-ecue-semestre-$_filtreAnnee-$_filtreSemestreId'),
+            initialValue: _filtreSemestreId,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Semestre (ECUE)', isDense: true),
+            items: [
+              const DropdownMenuItem<int?>(value: null, child: Text('Tous les semestres')),
+              for (final s in semestres)
+                DropdownMenuItem<int?>(value: s['id'] as int, child: Text('${s['nom']} — ${s['annee']}')),
+            ],
+            onChanged: (v) => setState(() {
+              _filtreSemestreId = v;
+              _ecueId = null;
+              _niveauId = null;
+            }),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _champEcue() {
-    final ecues = [...widget.app.ecues]
-      ..sort((a, b) => '${a['code']}'.compareTo('${b['code']}'));
+    final ecues = [...widget.app.ecues]..sort((a, b) => '${a['code']}'.compareTo('${b['code']}'));
+    if (_filtreAnnee != null) {
+      ecues.retainWhere((e) => '${e['annee'] ?? ''}' == _filtreAnnee || (e['semestre_id'] != null && widget.app.semestres.any((s) => s['id'] == e['semestre_id'] && '${s['annee']}' == _filtreAnnee)));
+    }
+    if (_filtreSemestreId != null) {
+      ecues.retainWhere((e) => e['semestre_id'] == _filtreSemestreId);
+    }
+    if (_niveauId != null) {
+      ecues.retainWhere((e) => (widget.app.niveauxECUE(e['id'] as int)).contains(_niveauId));
+    }
     return DropdownButtonFormField<int>(
-      key: ValueKey<String>('ecue-$_ecueId'),
+      key: ValueKey<String>('ecue-$_ecueId-$_filtreAnnee-$_filtreSemestreId'),
       initialValue: ecues.any((ecue) => ecue['id'] == _ecueId) ? _ecueId : null,
       isExpanded: true,
       decoration: const InputDecoration(labelText: 'ECUE', isDense: true),
@@ -1116,11 +1337,7 @@ class _DialogueSurveillanceState extends State<_DialogueSurveillance> {
         for (final ecue in ecues)
           DropdownMenuItem<int>(
             value: ecue['id'] as int,
-            child: Text(
-              '${ecue['code']} — ${ecue['nom']}',
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13),
-            ),
+            child: Text('${ecue['code']} — ${ecue['nom']}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
           ),
       ],
       onChanged: (valeur) {
@@ -1189,6 +1406,32 @@ class _DialogueSurveillanceState extends State<_DialogueSurveillance> {
           DropdownMenuItem(value: type, child: Text(type)),
       ],
       onChanged: (valeur) => setState(() => _type = valeur ?? 'Examen'),
+    );
+  }
+
+  Widget _champHeureDebut() {
+    return TextField(
+      controller: _heureDebut,
+      keyboardType: TextInputType.datetime,
+      decoration: const InputDecoration(
+        labelText: 'Heure de début',
+        hintText: '08:00',
+        isDense: true,
+      ),
+      onChanged: (_) => _majDuree(),
+    );
+  }
+
+  Widget _champHeureFin() {
+    return TextField(
+      controller: _heureFin,
+      keyboardType: TextInputType.datetime,
+      decoration: const InputDecoration(
+        labelText: 'Heure de fin',
+        hintText: '10:00',
+        isDense: true,
+      ),
+      onChanged: (_) => _majDuree(),
     );
   }
 
