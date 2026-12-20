@@ -7,8 +7,9 @@ demandé :
 * ``effectuees`` : durée des séances ``effectuee`` ;
 * ``planifiees`` : nombre de séances programmées (hors ``annulee``) × 2 h.
 
-Aucune table d'heures effectuées n'est nécessaire : la source de vérité reste
-``Seance.statut`` et ``Seance.creneau``.
+Les séances de type « Devoir » ou « Examen » sont exclues de ces volumes, tout
+en restant visibles dans le planning. Aucune table d'heures effectuées n'est
+nécessaire : la source de vérité reste ``Seance.statut`` et ``Seance.creneau``.
 """
 from collections import defaultdict
 from datetime import date
@@ -30,6 +31,7 @@ from .routers.heures import (
     semestres_numero,
     semestres_periode,
 )
+from .seances_utils import filtrer_seances_comptables
 
 JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"]
 HORAIRES_DEFAUT = [
@@ -257,7 +259,7 @@ def rapport_edt_individuels(
         )
         if enseignant_id is not None:
             requete = requete.filter(Seance.enseignant_id == enseignant_id)
-        seances = requete.all()
+        seances = filtrer_seances_comptables(requete.all())
 
     par_enseignant: dict[int, dict] = defaultdict(dict)
     totaux_effectues: dict[int, float] = defaultdict(float)

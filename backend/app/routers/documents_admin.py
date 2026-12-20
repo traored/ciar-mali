@@ -36,6 +36,7 @@ from ..models import (
     Surveillance,
 )
 from ..security import admin_ou_gestionnaire
+from ..seances_utils import filtrer_seances_comptables
 
 router = APIRouter(prefix="/api/documents-admin", tags=["documents-admin"])
 logger = logging.getLogger(__name__)
@@ -365,11 +366,12 @@ def _calcul_stats(db: Session, annee: str, semestre_filtre: str = "tous", niveau
                 "filiere": fil.nom if fil and fil.nom else "",
             })
 
-    # séances / heures
+    # séances / heures — les séances « Devoir » et « Examen » restent visibles
+    # dans le planning mais ne sont pas comptabilisées dans les indicateurs.
     q = db.query(Seance).options(joinedload(Seance.creneau))
     if sem_ids:
         q = q.filter(Seance.semestre_id.in_(sem_ids))
-    seances = q.all()
+    seances = filtrer_seances_comptables(q.all())
 
     # map groupe -> niveau
     groupe_niveau = {}

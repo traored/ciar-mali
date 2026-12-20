@@ -19,6 +19,7 @@ from ..models import (
     Utilisateur,
 )
 from ..security import ROLE_ENSEIGNANT, utilisateur_courant
+from ..seances_utils import filtrer_seances_comptables
 from ..scheduler import JOURS
 from .heures import annee_universitaire_courante, lignes_heures, semestres_periode
 
@@ -82,7 +83,9 @@ def tableau_de_bord(
     requete = db.query(Seance).filter(Seance.semestre_id.in_(ids_semestres))
     if utilisateur.role == ROLE_ENSEIGNANT and utilisateur.enseignant_id:
         requete = requete.filter(Seance.enseignant_id == utilisateur.enseignant_id)
-    seances = requete.all()
+    # Les séances « Devoir » et « Examen » sont exclues de tous les
+    # indicateurs (séances planifiées, heures, taux, charge et alertes).
+    seances = filtrer_seances_comptables(requete.all())
     if niveau_id is not None:
         seances = [s for s in seances if niveau_id in s.niveau_ids]
 

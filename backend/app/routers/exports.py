@@ -26,6 +26,7 @@ from ..security import (
     enseignant_seul,
     utilisateur_courant,
 )
+from ..seances_utils import filtrer_seances_comptables
 
 router = APIRouter(prefix="/api/export", tags=["exports"])
 
@@ -407,7 +408,7 @@ def export_rapport_activites(
     semestres_par_id = {s.id: s for s in semestres_cibles}
 
     requete = db.query(Seance).filter(Seance.semestre_id.in_(ids_semestres)) if ids_semestres else db.query(Seance).filter(Seance.id == -1)
-    seances = requete.all()
+    seances = filtrer_seances_comptables(requete.all())
     if niveau_id is not None:
         seances = [s for s in seances if niveau_id in s.niveau_ids]
 

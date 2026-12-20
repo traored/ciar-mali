@@ -23,6 +23,7 @@ from ..models import (
     heures_supplementaires_pour,
 )
 from ..security import ROLE_ENSEIGNANT, utilisateur_courant
+from ..seances_utils import est_seance_evaluation, filtrer_seances_comptables
 from ..volumes import volumes_declares
 
 router = APIRouter(prefix="/api/heures", tags=["heures enseignants"])
@@ -171,8 +172,12 @@ def _ajouter_volumes_declares(entree: dict, affectations: list[Affectation]) -> 
 
 
 def _ajouter_seance_sans_affectation(entree: dict, seance: Seance) -> None:
-    """Repli lorsqu'aucun volume n'est déclaré : les séances font foi."""
-    if entree["_declare"]:
+    """Repli lorsqu'aucun volume n'est déclaré : les séances font foi.
+
+    Les séances « Devoir » et « Examen » ne comptent jamais comme heures
+    planifiées, même ici en repli (garde-fou en plus du filtrage des sources).
+    """
+    if entree["_declare"] or est_seance_evaluation(seance.type_seance):
         return
     entree["planifiees"] = round(entree["planifiees"] + seance.duree, 1)
     type_seance = (seance.type_seance or "CM").lower()
@@ -223,6 +228,7 @@ def rapport_heures_global(
         )
         .all()
     )
+    seances = filtrer_seances_comptables(seances)
 
     # Tous les ECUE affectés à l'enseignant, même ceux dont les séances ne sont
     # pas encore générées : le suivi global doit rester exhaustif.
@@ -457,6 +463,7 @@ def charger_source_heures(
         .filter(Seance.semestre_id.in_(ids_semestres), Seance.statut != "annulee")
         .all()
     )
+    seances = filtrer_seances_comptables(seances)
     ids_enseignants = {s.enseignant_id for s in seances}
     ids_enseignants.update(a.enseignant_id for a in affectations)
     enseignants = (
@@ -512,7 +519,7 @@ def lignes_heures(
         )
         if enseignant_id:
             requete = requete.filter(Seance.enseignant_id == enseignant_id)
-        seances = requete.all()
+        seances = filtrer_seances_comptables(requete.all())
 
         ids_enseignants = {s.enseignant_id for s in seances}
         ids_enseignants.update(a.enseignant_id for a in affectations)
@@ -529,7 +536,7 @@ def lignes_heures(
         )
     else:
         affectations = list(_source["affectations"])
-        seances = list(_source["seances"])
+        seances = filtrer_seances_comptables(_source["seances"])
         enseignants = list(_source["enseignants"])
         if enseignant_id:
             affectations = [a for a in affectations if a.enseignant_id == enseignant_id]
@@ -781,6 +788,7 @@ def _detail_charges_enseignant(
         )
         .all()
     )
+    seances = filtrer_seances_comptables(seances)
     affectations = (
         db.query(Affectation)
         .options(
@@ -1002,7 +1010,7 @@ def _lignes_mensuelles(db: Session, mois: int, annee: int, enseignant_id: int | 
     )
     if enseignant_id:
         requete = requete.filter(Seance.enseignant_id == enseignant_id)
-    seances = requete.all()
+    seances = filtrer_seances_comptables(requete.all())
 
     par_enseignant: dict[int, dict] = {}
     for seance in seances:

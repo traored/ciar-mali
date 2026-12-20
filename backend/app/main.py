@@ -127,7 +127,7 @@ def sante():
     return {
         "statut": "ok",
         "application": "Gestion des emplois du temps universitaires",
-        "version": "2026-12-20-surveillances-annee-heures-noms1",
+        "version": "2026-12-20-seances-exclusion-devoir-examen1",
     }
 
 

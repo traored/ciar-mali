@@ -117,6 +117,7 @@ from ..security import (
     admin_ou_gestionnaire,
     utilisateur_courant,
 )
+from ..seances_utils import filtrer_seances_comptables
 
 router = APIRouter(prefix="/api/notes", tags=["gestion des notes"])
 
@@ -4509,10 +4510,12 @@ def lister_seances_annulees(
         base = db.query(Seance).filter(Seance.enseignant_id == ens.id)
         if semestre_id is not None:
             base = base.filter(Seance.semestre_id == semestre_id)
-        annulees = base.filter(Seance.statut == "annulee").count()
+        # Devoir/Examen ne comptent pas dans les séances effectuées/annulées.
+        seances_ens = filtrer_seances_comptables(base.all())
+        annulees = len([s for s in seances_ens if s.statut == "annulee"])
         if not _est_enseignant(utilisateur) and annulees == 0:
             continue
-        effectuees = base.filter(Seance.statut == "effectuee").count()
+        effectuees = len([s for s in seances_ens if s.statut == "effectuee"])
         total = effectuees + annulees
         taux = round((annulees / total * 100), 1) if total else 0.0
         total_effectuees += effectuees

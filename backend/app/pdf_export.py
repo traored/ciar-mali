@@ -593,7 +593,8 @@ def generer_pdf_heures(
         note = (
             "Les heures planifiées correspondent aux volumes déclarés des "
             "affectations ; les heures effectuées aux séances marquées "
-            "« effectuée ». Pour un vacataire, toutes les heures effectuées "
+            "« effectuée ». Les séances de type Devoir ou Examen ne sont pas "
+            "comptabilisées. Pour un vacataire, toutes les heures effectuées "
             "sont des heures supplémentaires ; pour un permanent, seul le "
             "dépassement de ses heures dues est compté."
         )
