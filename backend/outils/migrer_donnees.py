@@ -16,8 +16,9 @@ import argparse
 import sys
 
 try:
-    from sqlalchemy import create_engine, inspect, select, text
+    from sqlalchemy import Column, create_engine, inspect, select, text
     from sqlalchemy.engine import make_url
+    from sqlalchemy.schema import CreateColumn
 except ModuleNotFoundError:  # pragma: no cover - message destiné à l'utilisateur
     from pathlib import Path
 
@@ -78,6 +79,38 @@ def vider_cible(engine) -> None:
         connexion.execute(text("SET FOREIGN_KEY_CHECKS=1"))
 
 
+def aligner_colonnes(engine) -> None:
+    """Ajoute à la cible les colonnes présentes dans les modèles mais absentes.
+
+    ``create_all()`` ne crée que les tables manquantes. Une base MySQL ancienne
+    conserve donc ses tables (ex. ``surveillances``) sans les colonnes ajoutées
+    depuis (``heure_debut``, ``heure_fin``, ``type_seance``…), et les insertions
+    échouent avec « Unknown column » côté PyMySQL.
+
+    Les colonnes ajoutées sont rendues nullable lorsqu'elles n'ont pas de
+    valeur par défaut côté serveur : cela évite un échec en mode strict MySQL
+    si la table cible contient encore des lignes.
+    """
+    inspecteur = inspect(engine)
+    tables_existantes = set(inspecteur.get_table_names())
+    dialect = engine.dialect
+    for table in Base.metadata.sorted_tables:
+        if table.name not in tables_existantes:
+            continue
+        presentes = {colonne["name"] for colonne in inspecteur.get_columns(table.name)}
+        for colonne in table.columns:
+            if colonne.name in presentes:
+                continue
+            definition = colonne
+            if not colonne.nullable and colonne.server_default is None:
+                definition = Column(colonne.name, colonne.type, nullable=True)
+            sql_colonne = str(CreateColumn(definition).compile(dialect=dialect))
+            nom_table = dialect.identifier_preparer.quote(table.name)
+            with engine.begin() as connexion:
+                connexion.execute(text(f"ALTER TABLE {nom_table} ADD COLUMN {sql_colonne}"))
+            print(f"  {table.name:<24} + colonne {colonne.name}")
+
+
 def realigner_sequences(engine) -> None:
     """Remet les séquences PostgreSQL au niveau des identifiants copiés."""
     if engine.dialect.name != "postgresql":
@@ -120,7 +153,12 @@ def main() -> int:
     if options.vider:
         print("Suppression des données existantes sur la cible…")
         vider_cible(cible)
-    else:
+
+    # create_all() ignore les colonnes manquantes dans une table déjà présente.
+    print("Alignement du schéma cible…")
+    aligner_colonnes(cible)
+
+    if not options.vider:
         inspecteur = inspect(cible)
         tables_existantes = set(inspecteur.get_table_names())
         for table in Base.metadata.sorted_tables:
@@ -156,4 +194,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        code = main()
+    except Exception as exc:  # trace courte, lisible même si la pile est tronquée
+        print(f"\nECHEC DE LA COPIE : {type(exc).__name__} : {exc}", file=sys.stderr)
+        raise
+    raise SystemExit(code)
