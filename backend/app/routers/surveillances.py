@@ -449,6 +449,18 @@ def _nom_prenom_surveillance(surveillant) -> tuple[str, str]:
     return "", texte
 
 
+def _cle_evaluation_surveillance(element: Surveillance) -> tuple:
+    """Clé d'agrégation d'une évaluation (même créneau = une seule évaluation)."""
+    ecue = element.ecue_id if element.ecue_id is not None else _cle(element.ecue_code or element.ecue_nom)
+    return (
+        _cle(element.type_evaluation),
+        ecue,
+        element.date_evaluation,
+        (element.heure_debut or "").strip(),
+        (element.heure_fin or "").strip(),
+    )
+
+
 def _calculer_statistiques(elements: list[Surveillance]) -> dict:
     """Statistiques par surveillant et par semestre (jours = dates distinctes)."""
     par_surveillant: dict[str, dict] = {}
@@ -458,6 +470,7 @@ def _calculer_statistiques(elements: list[Surveillance]) -> dict:
     dates_globales: list[date] = []
     nb_devoirs = 0
     nb_examens = 0
+    evaluations_vues: set[tuple] = set()
 
     for element in elements:
         jour = element.date_evaluation
@@ -467,10 +480,13 @@ def _calculer_statistiques(elements: list[Surveillance]) -> dict:
         minutes = element.duree_minutes or 0
         minutes_globales += minutes
         type_eval = _cle(element.type_evaluation)
-        if type_eval.startswith("examen"):
-            nb_examens += 1
-        elif type_eval.startswith("devoir"):
-            nb_devoirs += 1
+        cle_eval = _cle_evaluation_surveillance(element)
+        if cle_eval not in evaluations_vues:
+            evaluations_vues.add(cle_eval)
+            if type_eval.startswith("examen"):
+                nb_examens += 1
+            elif type_eval.startswith("devoir"):
+                nb_devoirs += 1
 
         cle_semestre = element.semestre_id
         semestre = par_semestre.setdefault(
