@@ -500,6 +500,110 @@ def generer_pdf_liste_enseignants(lignes: list[dict]) -> tuple[BytesIO, str]:
     return tampon, f"enseignants_{datetime.now().strftime('%Y-%m-%d')}.pdf"
 
 
+def generer_pdf_seances_enseignant(
+    *, enseignant, annee: str, lignes: list[dict]
+) -> tuple[BytesIO, str]:
+    """PDF des séances d'un enseignant pour une année universitaire."""
+    styles = _styles()
+    style_header = styles["entete"]
+    style_cell = styles["cellule"]
+
+    intitules = [
+        "Matricule",
+        "Prénom",
+        "Nom",
+        "ECUE",
+        "Niveau",
+        "Code Filière",
+        "Groupe",
+        "Semaine",
+        "Créneaux (jour et horaire)",
+        "Statut Séance",
+    ]
+    cles = [
+        "matricule",
+        "prenom",
+        "nom",
+        "ecue",
+        "niveau",
+        "code_filiere",
+        "groupe",
+        "semaine",
+        "creneau",
+        "statut",
+    ]
+    donnees: list[list] = [
+        [Paragraph(escape(t), style_header) for t in intitules]
+    ]
+    for ligne in lignes:
+        ligne_pdf = []
+        for cle in cles:
+            valeur = ligne.get(cle, "")
+            if cle == "semaine":
+                valeur = str(valeur) if valeur else ""
+            ligne_pdf.append(Paragraph(escape(str(valeur or "")), style_cell))
+        donnees.append(ligne_pdf)
+
+    if not lignes:
+        donnees.append(
+            [Paragraph("Aucune séance trouvée pour cette période.", style_cell)] + [""] * 9
+        )
+
+    largeur_dispo = landscape(A4)[0] - 2.4 * cm
+    poids = [1.0, 1.1, 1.1, 2.2, 0.9, 0.9, 0.9, 0.6, 1.6, 0.9]
+    col_widths = [largeur_dispo * (p / sum(poids)) for p in poids]
+    tableau = Table(donnees, colWidths=col_widths, repeatRows=1)
+    tableau.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), BLEU),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+                ("GRID", (0, 0), (-1, -1), 0.5, GRIS_BORD),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, GRIS]),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("ALIGN", (7, 1), (7, -1), "CENTER"),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]
+        )
+    )
+
+    nom_enseignant = (
+        f"{getattr(enseignant, 'prenom', '')} {getattr(enseignant, 'nom', '')}".strip()
+        or "enseignant"
+    )
+    matricule = getattr(enseignant, "matricule", "") or ""
+    tampon = BytesIO()
+    doc = SimpleDocTemplate(
+        tampon,
+        pagesize=landscape(A4),
+        leftMargin=1.2 * cm,
+        rightMargin=1.2 * cm,
+        topMargin=1.2 * cm,
+        bottomMargin=1.2 * cm,
+        title=f"Séances {nom_enseignant} {annee}",
+    )
+    elements = [
+        Paragraph("Séances par enseignant", styles["titre"]),
+        Paragraph(
+            f"Enseignant : {escape(nom_enseignant)}"
+            + (f" ({escape(str(matricule))})" if matricule else "")
+            + f" · Année universitaire : {escape(str(annee))} · {len(lignes)} séance(s)",
+            styles["sous_titre"],
+        ),
+        Spacer(1, 6),
+        tableau,
+    ]
+    doc.build(elements, onFirstPage=_pied_de_page, onLaterPages=_pied_de_page)
+    tampon.seek(0)
+    nom_fichier = (
+        f"seances_{(getattr(enseignant, 'nom', '') or 'enseignant').strip().lower().replace(' ', '_')}_{annee}.pdf"
+    )
+    return tampon, nom_fichier
+
+
 def generer_pdf_heures(
     *,
     lignes: list[dict],

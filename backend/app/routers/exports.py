@@ -13,7 +13,19 @@ from ..edt_individuels import (
     normaliser_periode,
     rapport_edt_individuels,
 )
-from ..models import Affectation, Enseignant, Niveau, Seance, Semestre, UE, Utilisateur
+from ..models import (
+    Affectation,
+    Creneau,
+    ECUE,
+    Enseignant,
+    Filiere,
+    Groupe,
+    Niveau,
+    Seance,
+    Semestre,
+    UE,
+    Utilisateur,
+)
 from ..pdf_notes import generer_pdf_emargement_enseignants
 from ..pdf_export import (
     generer_pdf_edt_individuels,
@@ -21,6 +33,7 @@ from ..pdf_export import (
     generer_pdf_heures,
     generer_pdf_liste_enseignants,
     generer_pdf_rapport_activites,
+    generer_pdf_seances_enseignant,
 )
 from ..security import (
     admin_gestionnaire_superviseur,
@@ -97,6 +110,100 @@ def export_enseignants_pdf(
 ):
     """Export PDF de la liste des enseignants."""
     tampon, nom = generer_pdf_liste_enseignants(_lignes_export_enseignants(db))
+    return StreamingResponse(
+        tampon,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{nom}"'},
+    )
+
+
+def _lignes_export_seances_enseignant(
+    db: Session, *, enseignant_id: int, annee: str
+) -> tuple[Enseignant, list[dict]]:
+    enseignant = db.get(Enseignant, enseignant_id)
+    if not enseignant:
+        raise HTTPException(404, "Enseignant introuvable")
+
+    seances = (
+        db.query(Seance)
+        .join(Semestre, Semestre.id == Seance.semestre_id)
+        .options(
+            joinedload(Seance.creneau),
+            joinedload(Seance.ecue).joinedload(ECUE.ue).joinedload(UE.niveau).joinedload(Niveau.filiere),
+            joinedload(Seance.groupes).joinedload(Groupe.niveau).joinedload(Niveau.filiere),
+        )
+        .filter(Seance.enseignant_id == enseignant_id, Semestre.annee == annee)
+        .all()
+    )
+
+    jours = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
+
+    def _cle(s: Seance):
+        jour = s.creneau.jour if s.creneau and s.creneau.jour is not None else 99
+        debut = s.creneau.debut if s.creneau else "99:99"
+        groupe = (s.groupes[0].nom if s.groupes else "").lower()
+        return (s.semaine or 0, jour, debut, groupe, (s.ecue.code if s.ecue else ""))
+
+    seances.sort(key=_cle)
+
+    lignes: list[dict] = []
+    for s in seances:
+        creneau = s.creneau
+        jour_nom = jours[creneau.jour] if creneau and 0 <= (creneau.jour or 0) < len(jours) else ""
+        horaire = ""
+        if creneau:
+            horaire = f"{(creneau.debut or '')[:5]}-{(creneau.fin or '')[:5]}".strip("-")
+        creneau_libelle = " ".join(part for part in (jour_nom, horaire) if part).strip()
+
+        groupes = list(s.groupes or [])
+        groupes_noms = ", ".join(g.nom for g in groupes) if groupes else ""
+        niveaux: list[str] = []
+        filieres: list[str] = []
+        vus_niveaux: set[int] = set()
+        for g in groupes:
+            n = g.niveau
+            if n and n.id not in vus_niveaux:
+                vus_niveaux.add(n.id)
+                niveaux.append(n.nom or "")
+                filieres.append(n.filiere.code if n.filiere else "")
+        if not niveaux and s.ecue and s.ecue.ue and s.ecue.ue.niveau:
+            n = s.ecue.ue.niveau
+            niveaux.append(n.nom or "")
+            filieres.append(n.filiere.code if n.filiere else "")
+
+        lignes.append(
+            {
+                "matricule": enseignant.matricule or "",
+                "prenom": enseignant.prenom or "",
+                "nom": enseignant.nom or "",
+                "ecue": f"{s.ecue.code} - {s.ecue.nom}" if s.ecue else "",
+                "niveau": ", ".join(v for v in niveaux if v),
+                "code_filiere": ", ".join(v for v in filieres if v),
+                "groupe": groupes_noms,
+                "semaine": s.semaine or 0,
+                "creneau": creneau_libelle,
+                "statut": (s.statut or "").strip(),
+            }
+        )
+    return enseignant, lignes
+
+
+@router.get("/seances-enseignant.pdf")
+def export_seances_enseignant_pdf(
+    enseignant_id: int = Query(..., ge=1),
+    annee: str = Query(..., min_length=4),
+    db: Session = Depends(get_db),
+    _: Utilisateur = Depends(admin_ou_gestionnaire),
+):
+    """Export PDF de toutes les séances d'un enseignant pour une année universitaire."""
+    enseignant, lignes = _lignes_export_seances_enseignant(
+        db, enseignant_id=enseignant_id, annee=annee.strip()
+    )
+    tampon, nom = generer_pdf_seances_enseignant(
+        enseignant=enseignant,
+        annee=annee.strip(),
+        lignes=lignes,
+    )
     return StreamingResponse(
         tampon,
         media_type="application/pdf",

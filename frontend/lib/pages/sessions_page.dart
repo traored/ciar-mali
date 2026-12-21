@@ -18,6 +18,7 @@ class SessionsPage extends StatefulWidget {
 class _SessionsPageState extends State<SessionsPage> {
   List<Map<String, dynamic>> _seances = [];
   bool _chargement = true;
+  bool _exportEnCours = false;
   String? _erreur;
   bool _initialise = false;
   int _semaine = 0;
@@ -272,6 +273,130 @@ class _SessionsPageState extends State<SessionsPage> {
     _charger();
   }
 
+  Future<void> _ouvrirExportEnseignant(AppState app) async {
+    final annees = <String>{};
+    for (final semestre in app.semestres) {
+      final annee = '${semestre['annee'] ?? ''}'.trim();
+      if (annee.isNotEmpty) annees.add(annee);
+    }
+    final listeAnnees = annees.toList()..sort((a, b) => b.compareTo(a));
+    if (listeAnnees.isEmpty) {
+      if (mounted) {
+        afficherMessage(context, 'Aucune année universitaire disponible.', erreur: true);
+      }
+      return;
+    }
+
+    final enseignants = List<Map<String, dynamic>>.from(app.enseignants)
+      ..sort(
+        (a, b) => '${a['nom_complet'] ?? ''}'
+            .toLowerCase()
+            .compareTo('${b['nom_complet'] ?? ''}'.toLowerCase()),
+      );
+    if (enseignants.isEmpty) {
+      if (mounted) {
+        afficherMessage(context, 'Aucun enseignant disponible.', erreur: true);
+      }
+      return;
+    }
+
+    int? enseignantId = _enseignantId != null &&
+            enseignants.any((e) => e['id'] == _enseignantId)
+        ? _enseignantId
+        : null;
+    String annee = _anneeCourante.isNotEmpty && listeAnnees.contains(_anneeCourante)
+        ? _anneeCourante
+        : listeAnnees.first;
+
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Exporter les séances d’un enseignant'),
+              content: SizedBox(
+                width: 460,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DropdownButtonFormField<int>(
+                      key: ValueKey('export-ens-$enseignantId'),
+                      initialValue: enseignantId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Enseignant'),
+                      items: [
+                        for (final e in enseignants)
+                          DropdownMenuItem<int>(
+                            value: e['id'] as int,
+                            child: Text(
+                              '${e['nom_complet'] ?? ''}${(e['matricule'] ?? '').toString().isNotEmpty ? ' (${e['matricule']})' : ''}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => setDialogState(() => enseignantId = v),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey('export-annee-$annee'),
+                      initialValue: annee,
+                      isExpanded: true,
+                      decoration:
+                          const InputDecoration(labelText: 'Année universitaire'),
+                      items: [
+                        for (final a in listeAnnees)
+                          DropdownMenuItem<String>(value: a, child: Text(a)),
+                      ],
+                      onChanged: (v) => setDialogState(() => annee = v ?? annee),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('Annuler'),
+                ),
+                FilledButton.icon(
+                  onPressed: enseignantId == null
+                      ? null
+                      : () => Navigator.pop(dialogContext, true),
+                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                  label: const Text('Exporter PDF'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (confirme != true || enseignantId == null || !mounted) return;
+    setState(() => _exportEnCours = true);
+    try {
+      final octets = await app.api.octets('/export/seances-enseignant.pdf', {
+        'enseignant_id': enseignantId,
+        'annee': annee,
+      });
+      final ens = enseignants.firstWhere(
+        (e) => e['id'] == enseignantId,
+        orElse: () => const <String, dynamic>{},
+      );
+      final nom = '${ens['nom'] ?? 'enseignant'}'
+          .toString()
+          .trim()
+          .toLowerCase()
+          .replaceAll(RegExp(r'\s+'), '_');
+      telechargerOctets(octets, 'seances_${nom}_$annee.pdf', 'application/pdf');
+      if (mounted) afficherMessage(context, 'PDF téléchargé');
+    } catch (e) {
+      if (mounted) afficherMessage(context, e.toString(), erreur: true);
+    } finally {
+      if (mounted) setState(() => _exportEnCours = false);
+    }
+  }
+
   Future<void> _generer() async {
     final app = context.read<AppState>();
     final ok = await confirmer(
@@ -319,6 +444,17 @@ class _SessionsPageState extends State<SessionsPage> {
                 label: const Text('Actualiser'),
               ),
               if (app.peutModifier) ...[
+                OutlinedButton.icon(
+                  onPressed: _exportEnCours ? null : () => _ouvrirExportEnseignant(app),
+                  icon: _exportEnCours
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                  label: const Text('Export Enseignant'),
+                ),
                 OutlinedButton.icon(
                   onPressed: _generer,
                   icon: const Icon(Icons.auto_awesome, size: 18),
