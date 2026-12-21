@@ -1,10 +1,11 @@
 """Exports PDF et export CSV des heures."""
 import csv
+from datetime import datetime
 from io import BytesIO, StringIO
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from ..database import get_db
 from ..edt_individuels import (
@@ -12,12 +13,13 @@ from ..edt_individuels import (
     normaliser_periode,
     rapport_edt_individuels,
 )
-from ..models import Affectation, Niveau, Seance, Semestre, UE, Utilisateur
+from ..models import Affectation, Enseignant, Niveau, Seance, Semestre, UE, Utilisateur
 from ..pdf_notes import generer_pdf_emargement_enseignants
 from ..pdf_export import (
     generer_pdf_edt_individuels,
     generer_pdf_emploi,
     generer_pdf_heures,
+    generer_pdf_liste_enseignants,
     generer_pdf_rapport_activites,
 )
 from ..security import (
@@ -29,6 +31,77 @@ from ..security import (
 from ..seances_utils import filtrer_seances_comptables
 
 router = APIRouter(prefix="/api/export", tags=["exports"])
+
+
+def _lignes_export_enseignants(db: Session) -> list[dict]:
+    """Liste triée des enseignants, dans le même ordre que l'espace Ressources."""
+    enseignants = (
+        db.query(Enseignant)
+        .options(joinedload(Enseignant.departement))
+        .order_by(Enseignant.nom, Enseignant.prenom)
+        .all()
+    )
+    return [
+        {
+            "matricule": e.matricule or "",
+            "prenom": e.prenom or "",
+            "nom": e.nom or "",
+            "statut": e.statut or "",
+            "grade": e.grade or "",
+            "departement": e.departement.nom if e.departement else "",
+            "email": e.email or "",
+            "telephone": e.telephone or "",
+        }
+        for e in enseignants
+    ]
+
+
+@router.get("/enseignants.csv")
+def export_enseignants_csv(
+    db: Session = Depends(get_db),
+    _: Utilisateur = Depends(admin_ou_gestionnaire),
+):
+    """Export CSV de la liste des enseignants (BOM UTF-8, séparateur ';')."""
+    sortie = StringIO()
+    sortie.write("\ufeff")
+    writer = csv.writer(sortie, delimiter=";", lineterminator="\n")
+    writer.writerow(
+        ["Matricule", "Prénom", "Nom", "Statut", "Grade", "Département", "Email", "Tél."]
+    )
+    for ligne in _lignes_export_enseignants(db):
+        writer.writerow(
+            [
+                ligne["matricule"],
+                ligne["prenom"],
+                ligne["nom"],
+                ligne["statut"],
+                ligne["grade"],
+                ligne["departement"],
+                ligne["email"],
+                ligne["telephone"],
+            ]
+        )
+    contenu = sortie.getvalue().encode("utf-8")
+    nom = f"enseignants_{datetime.now().strftime('%Y-%m-%d')}.csv"
+    return StreamingResponse(
+        BytesIO(contenu),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{nom}"'},
+    )
+
+
+@router.get("/enseignants.pdf")
+def export_enseignants_pdf(
+    db: Session = Depends(get_db),
+    _: Utilisateur = Depends(admin_ou_gestionnaire),
+):
+    """Export PDF de la liste des enseignants."""
+    tampon, nom = generer_pdf_liste_enseignants(_lignes_export_enseignants(db))
+    return StreamingResponse(
+        tampon,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{nom}"'},
+    )
 
 
 @router.get("/emploi-du-temps")

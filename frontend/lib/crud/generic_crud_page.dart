@@ -26,6 +26,7 @@ class _GenericCrudPageState extends State<GenericCrudPage> {
   final Map<String, dynamic> _filtres = {};
   bool _telechargementModele = false;
   bool _importation = false;
+  int? _actionEnteteEnCours;
 
   /// Valeur réellement appliquée pour [filtre] : `null` si « Tous » ou si la
   /// valeur mémorisée n'existe plus dans les options courantes.
@@ -138,6 +139,31 @@ class _GenericCrudPageState extends State<GenericCrudPage> {
                   },
                   icon: Icon(config.iconeAction ?? Icons.settings_outlined, size: 18),
                   label: Text(config.libelleAction ?? 'Action'),
+                ),
+              for (var i = 0; i < config.actionsEntete.length; i++)
+                OutlinedButton.icon(
+                  onPressed: _actionEnteteEnCours != null
+                      ? null
+                      : () async {
+                        setState(() => _actionEnteteEnCours = i);
+                        try {
+                          await config.actionsEntete[i].executer(context, app);
+                        } catch (e) {
+                          if (context.mounted) {
+                            afficherMessage(context, e.toString(), erreur: true);
+                          }
+                        } finally {
+                          if (mounted) setState(() => _actionEnteteEnCours = null);
+                        }
+                      },
+                  icon: _actionEnteteEnCours == i
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(config.actionsEntete[i].icone, size: 18),
+                  label: Text(config.actionsEntete[i].libelle),
                 ),
               if (app.peutModifier)
                 ElevatedButton.icon(

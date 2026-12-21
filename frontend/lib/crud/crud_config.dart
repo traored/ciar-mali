@@ -84,6 +84,19 @@ class FiltreCrud {
   }) : correspond = ((ligne, app, choix) => valeur(ligne, app) == choix);
 }
 
+/// Action supplémentaire affichée dans l'en-tête d'un CRUD générique.
+class ActionCrudEntete {
+  final String libelle;
+  final IconData icone;
+  final Future<void> Function(BuildContext context, AppState app) executer;
+
+  const ActionCrudEntete({
+    required this.libelle,
+    required this.icone,
+    required this.executer,
+  });
+}
+
 /// Boutons « Modèle Excel » et « Importer » affichés dans un CRUD générique.
 class ImportationCrud {
   final String modeleEndpoint;
@@ -133,6 +146,9 @@ class ConfigCrud {
   final IconData? iconeAction;
   final Future<void> Function(BuildContext context, AppState app)? action;
 
+  /// Actions d'en-tête supplémentaires (ex. exports CSV/PDF).
+  final List<ActionCrudEntete> actionsEntete;
+
   const ConfigCrud({
     required this.titre,
     required this.sousTitre,
@@ -151,6 +167,7 @@ class ConfigCrud {
     this.libelleAction,
     this.iconeAction,
     this.action,
+    this.actionsEntete = const [],
   });
 
   String get articleIndefini => feminin ? 'une' : 'un';

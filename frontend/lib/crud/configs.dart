@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
+import '../widgets/ui.dart';
 import 'crud_config.dart';
 const _jours = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
 
@@ -171,6 +172,20 @@ ConfigCrud configGroupes(AppState app) => ConfigCrud(
   ],
 );
 
+Future<void> _exporterEnseignantsCsv(BuildContext context, AppState app) async {
+  final octets = await app.api.octets('/export/enseignants.csv');
+  final date = DateTime.now().toIso8601String().substring(0, 10);
+  telechargerOctets(octets, 'enseignants_$date.csv', 'text/csv');
+  if (context.mounted) afficherMessage(context, 'CSV téléchargé');
+}
+
+Future<void> _exporterEnseignantsPdf(BuildContext context, AppState app) async {
+  final octets = await app.api.octets('/export/enseignants.pdf');
+  final date = DateTime.now().toIso8601String().substring(0, 10);
+  telechargerOctets(octets, 'enseignants_$date.pdf', 'application/pdf');
+  if (context.mounted) afficherMessage(context, 'PDF téléchargé');
+}
+
 ConfigCrud configEnseignants(AppState app) => ConfigCrud(
   titre: 'Enseignants',
   sousTitre:
@@ -184,6 +199,18 @@ ConfigCrud configEnseignants(AppState app) => ConfigCrud(
       : app.enseignants,
   triCle: 'nom_complet',
   actionsEnPremier: true,
+  actionsEntete: [
+    const ActionCrudEntete(
+      libelle: 'Exporter CSV',
+      icone: Icons.download_outlined,
+      executer: _exporterEnseignantsCsv,
+    ),
+    const ActionCrudEntete(
+      libelle: 'Exporter PDF',
+      icone: Icons.picture_as_pdf_outlined,
+      executer: _exporterEnseignantsPdf,
+    ),
+  ],
   colonnes: [
     ColonneTableau(
       libelle: 'Enseignant',
