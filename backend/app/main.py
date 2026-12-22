@@ -127,7 +127,7 @@ def sante():
     return {
         "statut": "ok",
         "application": "Gestion des emplois du temps universitaires",
-        "version": "2026-12-22-affectation-suppression-seances2",
+        "version": "2026-12-22-affectation-suppression-seances3",
     }
 
 

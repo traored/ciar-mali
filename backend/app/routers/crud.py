@@ -701,11 +701,28 @@ def supprimer_affectation(
     if not element:
         raise HTTPException(404, "Affectation introuvable")
 
-    seances = db.query(Seance).filter(Seance.affectation_id == element_id).all()
+    # On cible les séances explicitement liées à l'affectation, mais aussi les
+    # anciennes séances orphelines (affectation_id NULL, ex. suppression antérieure
+    # avec FK SET NULL) qui correspondent au même enseignant/ECUE/semestre/groupe.
+    candidates = (
+        db.query(Seance)
+        .filter(
+            Seance.semestre_id == element.semestre_id,
+            Seance.enseignant_id == element.enseignant_id,
+            Seance.ecue_id == element.ecue_id,
+        )
+        .all()
+    )
     supprimees = 0
-    for seance in seances:
-        # Les séances effectuées sont conservées (historique). Les autres
-        # (planifiées, annulées...) sont supprimées avec l'affectation.
+    for seance in candidates:
+        liee_directement = seance.affectation_id == element_id
+        liee_orpheline = seance.affectation_id is None and element.groupe_id in set(
+            seance.groupe_ids or []
+        )
+        if not (liee_directement or liee_orpheline):
+            continue
+        # Les séances effectuées sont conservées (historique) ; on détache seulement
+        # le lien d'affectation. Les planifiées/annulées sont supprimées.
         if (seance.statut or "").strip().lower() == "effectuee":
             seance.affectation_id = None
         else:
