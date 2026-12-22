@@ -702,19 +702,15 @@ def supprimer_affectation(
         raise HTTPException(404, "Affectation introuvable")
 
     seances = db.query(Seance).filter(Seance.affectation_id == element_id).all()
-    effectuees = [s for s in seances if (s.statut or "").strip().lower() == "effectuee"]
-    if effectuees:
-        raise HTTPException(
-            409,
-            "Impossible de supprimer cette affectation : "
-            f"{len(effectuees)} séance(s) effectuée(s) y sont liées. "
-            "Supprimez-la seulement si elle n'a aucune séance effectuée.",
-        )
-
-    # Les séances non effectuées (planifiées, annulées...) restent comptabilisées
-    # côté interface tant qu'elles existent : on les supprime avec l'affectation.
+    supprimees = 0
     for seance in seances:
-        db.delete(seance)
+        # Les séances effectuées sont conservées (historique). Les autres
+        # (planifiées, annulées...) sont supprimées avec l'affectation.
+        if (seance.statut or "").strip().lower() == "effectuee":
+            seance.affectation_id = None
+        else:
+            db.delete(seance)
+            supprimees += 1
 
     db.delete(element)
     try:
@@ -722,7 +718,11 @@ def supprimer_affectation(
     except IntegrityError as exc:
         db.rollback()
         _erreur_integrite(exc)
-    return {"ok": True, "message": "Affectation supprimée"}
+    return {
+        "ok": True,
+        "message": "Affectation supprimée",
+        "seances_supprimees": supprimees,
+    }
 
 
 # ------------------------------------------------------------------ Utilisateurs
