@@ -987,7 +987,6 @@ def generer_pdf_edt_individuels(rapport: dict, db: Session) -> tuple[BytesIO, st
             textes = []
             for ligne in cellule.get("lignes") or []:
                 niveau = escape(str(ligne.get("niveau") or "").strip())
-                groupe = escape(str(ligne.get("groupe") or "").strip())
                 code = escape(str(ligne.get("code") or "").strip()) or "ECUE ?"
                 intitule = escape(str(ligne.get("nom") or "").strip())
                 heures = _heures_courtes_pdf(ligne.get("heures"))
@@ -998,8 +997,6 @@ def generer_pdf_edt_individuels(rapport: dict, db: Session) -> tuple[BytesIO, st
                 ]
                 if niveau:
                     morceaux.append(f"<b>{niveau}</b>")
-                if groupe:
-                    morceaux.append(groupe)
                 textes.append("<br/>".join(morceaux))
             if textes:
                 grille[ligne_index][jour] = "<br/><br/>".join(textes)

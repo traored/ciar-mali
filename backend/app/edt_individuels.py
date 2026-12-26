@@ -287,14 +287,13 @@ def rapport_edt_individuels(
         ecue = seance.ecue
         code = (ecue.code if ecue else "").strip() or "ECUE ?"
         nom = (ecue.nom if ecue else "").strip()
-        niveau, groupe = _contexte_seance(seance)
+        niveau, _groupe = _contexte_seance(seance)
         ligne = cellule["lignes"].setdefault(
-            (code, nom, niveau, groupe),
+            (code, nom, niveau),
             {
                 "code": code,
                 "nom": nom,
                 "niveau": niveau,
-                "groupe": groupe,
                 "heures_effectuees": 0.0,
                 "heures_planifiees": 0.0,
                 "seances": 0,
@@ -325,7 +324,6 @@ def rapport_edt_individuels(
                 cellule["lignes"].values(),
                 key=lambda ligne: (
                     ligne["niveau"],
-                    ligne["groupe"],
                     ligne["code"],
                     ligne["nom"],
                 ),
@@ -338,7 +336,6 @@ def rapport_edt_individuels(
                         "code": ligne["code"],
                         "nom": ligne["nom"],
                         "niveau": ligne["niveau"],
-                        "groupe": ligne["groupe"],
                         "heures": heures,
                         "heures_effectuees": round(ligne["heures_effectuees"], 1),
                         "heures_planifiees": round(ligne["heures_planifiees"], 1),

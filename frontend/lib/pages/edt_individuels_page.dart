@@ -292,7 +292,7 @@ class _EdtIndividuelsPageState extends State<EdtIndividuelsPage> {
             sousTitre: widget.uniquementMoi
                 ? 'Votre emploi du temps en ${_libelleType()} — '
                     '${_libellePeriode()}${_libelleDates().isEmpty ? '' : ' (${_libelleDates()})'}.'
-                : 'Volumes en ${_libelleType()} par ECUE, niveau/filière et groupe — '
+                : 'Volumes en ${_libelleType()} par ECUE et niveau/filière — '
                     '${_libellePeriode()}${_libelleDates().isEmpty ? '' : ' (${_libelleDates()})'}.',
             actions: [
               OutlinedButton.icon(
@@ -648,10 +648,7 @@ class _EdtIndividuelsPageState extends State<EdtIndividuelsPage> {
     final lignes = (cellule['lignes'] as List?) ?? [];
     return lignes.map((e) {
       final ligne = Map<String, dynamic>.from(e as Map);
-      final contexte = [
-        '${ligne['niveau'] ?? ''}',
-        '${ligne['groupe'] ?? ''}',
-      ].where((v) => v.isNotEmpty).join(' · ');
+      final contexte = '${ligne['niveau'] ?? ''}'.trim();
       final intitule = [
         '${ligne['code'] ?? ''}',
         '${ligne['nom'] ?? ''}',

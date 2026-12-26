@@ -127,7 +127,7 @@ def sante():
     return {
         "statut": "ok",
         "application": "Gestion des emplois du temps universitaires",
-        "version": "2026-12-26-completer-exclusion-semaines1",
+        "version": "2026-12-26-edt-individuels-sans-groupe1",
     }
 
 
