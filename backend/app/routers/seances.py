@@ -4,10 +4,13 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from ..complement import completer_seances
 from ..database import get_db
 from ..models import Creneau, ECUE, Enseignant, Groupe, Niveau, Salle, Seance, Semestre, UE, Utilisateur
 from ..models import Affectation
 from ..schemas import (
+    ComplementSeancesOut,
+    ComplementSeancesRequest,
     SeanceCreate,
     SeanceOut,
     SeanceReguliereCreate,
@@ -505,6 +508,21 @@ def creer_seances_regulieres(
         "conflits": conflits_semaines,
         "message": message,
     }
+
+
+@router.post("/completer", response_model=ComplementSeancesOut)
+def completer_emploi_du_temps(
+    payload: ComplementSeancesRequest,
+    db: Session = Depends(get_db),
+    _: Utilisateur = Depends(admin_ou_gestionnaire),
+):
+    """Répète les séances de la semaine affichée dans les semaines restantes.
+
+    Les filtres en cours (Affichage/cible, Niveau, Semaine, parité) déterminent
+    les séances modèle. Chaque copie respecte les conflits de ressources et le
+    volume horaire total affecté à chaque enseignant.
+    """
+    return completer_seances(db, payload)
 
 
 @router.put("/{seance_id}", response_model=SeanceOut)

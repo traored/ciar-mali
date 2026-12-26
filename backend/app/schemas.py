@@ -477,6 +477,27 @@ class SeanceReguliereOut(BaseModel):
     message: str
 
 
+class ComplementSeancesRequest(BaseModel):
+    """Paramètres du bouton « Completer » de l'emploi du temps."""
+
+    semestre_id: int
+    semaine: int = Field(ge=1)
+    mode: str = "niveau"
+    cible_id: Optional[int] = None
+    parite: str = "tous"
+    semestre_ids: Optional[list[int]] = None
+
+
+class ComplementSeancesOut(BaseModel):
+    creees: int
+    semaines: list[int] = []
+    conflits: int = 0
+    deja_presentes: int = 0
+    budget_atteint: int = 0
+    enseignants_limites: list[str] = []
+    message: str
+
+
 class SeanceUpdate(BaseModel):
     semestre_id: Optional[int] = None
     semaine: Optional[int] = None

@@ -39,6 +39,9 @@ class _TimetablePageState extends State<TimetablePage> {
   /// Une vérification ou une réparation des conflits est en cours.
   bool _conflitsEnCours = false;
 
+  /// Une répétition des séances vers les semaines suivantes est en cours.
+  bool _complementEnCours = false;
+
   /// Défilement vertical de la page et horizontal de la grille : les deux
   /// barres restent visibles pour les utilisateurs web.
   final ScrollController _defilementPage = ScrollController();
@@ -549,6 +552,65 @@ class _TimetablePageState extends State<TimetablePage> {
     }
   }
 
+  /// Répète les séances de la semaine affichée (selon les filtres en cours)
+  /// dans les semaines restantes, dans la limite du volume horaire affecté
+  /// à chaque enseignant.
+  Future<void> _completer(AppState app) async {
+    if (app.semestreId == null) return;
+    final options = _optionsCibles(app);
+    final cible = _cibleId == null
+        ? ''
+        : ' · ${_libelleCible(
+            app,
+            options.firstWhere(
+              (element) => element['id'] == _cibleId,
+              orElse: () => const <String, dynamic>{},
+            ),
+          )}';
+    final confirme = await confirmer(
+      context,
+      titre: 'Completer l’emploi du temps',
+      message: 'Répéter les séances de '
+          '${app.libelleSemaine(app.semaine, semestreId: _semestreReference(app)?['id'] ?? app.semestreId)} '
+          '(${_libellesModes[_mode] ?? _mode}$cible) dans les semaines '
+          'suivantes, sans dépasser le volume horaire affecté à chaque '
+          'enseignant ?',
+      action: 'Completer',
+      danger: false,
+    );
+    if (!confirme || !mounted) return;
+
+    final groupe = _groupeParParite(app);
+    final semestres = groupe
+        ? _semestresParite(app)
+              .map((semestre) => semestre['id'])
+              .whereType<int>()
+              .toList()
+        : null;
+    setState(() => _complementEnCours = true);
+    try {
+      final resultat = await app.api.post('/seances/completer', {
+        'semestre_id': app.semestreId,
+        'semaine': app.semaine,
+        'mode': _mode,
+        'cible_id': _cibleId,
+        'parite': _parite,
+        if (semestres != null && semestres.isNotEmpty)
+          'semestre_ids': semestres,
+      });
+      await _charger();
+      if (!mounted) return;
+      afficherMessage(
+        context,
+        '${resultat['message'] ?? 'Emploi du temps complété.'}',
+      );
+    } catch (e) {
+      if (mounted) afficherMessage(context, e.toString(), erreur: true);
+    } finally {
+      if (mounted) setState(() => _complementEnCours = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
@@ -654,6 +716,19 @@ class _TimetablePageState extends State<TimetablePage> {
                           )
                         : const Icon(Icons.warning_amber_rounded, size: 18),
                     label: const Text('Conflits'),
+                  ),
+                if (app.peutModifier)
+                  OutlinedButton.icon(
+                    onPressed:
+                        _complementEnCours ? null : () => _completer(app),
+                    icon: _complementEnCours
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.repeat_on_outlined, size: 18),
+                    label: const Text('Completer'),
                   ),
                 if (app.peutModifier || app.estSuperviseur)
                   OutlinedButton.icon(
