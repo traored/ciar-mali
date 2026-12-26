@@ -552,11 +552,38 @@ class _TimetablePageState extends State<TimetablePage> {
     }
   }
 
+  /// Semaines proposées par le filtre « Semaine » après la semaine sélectionnée.
+  List<int> _semainesRestantes(AppState app) {
+    final nombreSemaines = _groupeParParite(app)
+        ? _semestresParite(app)
+              .map((s) => (s['semaines'] as int?) ?? 0)
+              .fold<int>(app.nombreSemaines, (max, v) => v > max ? v : max)
+        : app.nombreSemaines;
+    return [
+      for (var i = app.semaine + 1; i <= nombreSemaines; i++) i,
+    ];
+  }
+
   /// Répète les séances de la semaine affichée (selon les filtres en cours)
-  /// dans les semaines restantes, dans la limite du volume horaire affecté
-  /// à chaque enseignant.
+  /// dans les semaines restantes cochées, dans la limite du volume horaire
+  /// affecté à chaque enseignant.
   Future<void> _completer(AppState app) async {
-    if (app.semestreId == null) return;
+    final reference = _groupeParParite(app) ? _semestreReference(app) : null;
+    final idReference = reference == null ? null : reference['id'];
+    final int? semestreRefId =
+        idReference is int ? idReference : app.semestreId;
+    if (app.semestreId == null || semestreRefId == null) return;
+
+    final restantes = _semainesRestantes(app);
+    if (restantes.isEmpty) {
+      afficherMessage(
+        context,
+        'Aucune semaine restante à compléter après la semaine sélectionnée.',
+        erreur: true,
+      );
+      return;
+    }
+
     final options = _optionsCibles(app);
     final cible = _cibleId == null
         ? ''
@@ -567,19 +594,98 @@ class _TimetablePageState extends State<TimetablePage> {
               orElse: () => const <String, dynamic>{},
             ),
           )}';
-    final confirme = await confirmer(
-      context,
-      titre: 'Completer l’emploi du temps',
-      message: 'Répéter les séances de '
-          '${app.libelleSemaine(app.semaine, semestreId: _semestreReference(app)?['id'] ?? app.semestreId)} '
-          '(${_libellesModes[_mode] ?? _mode}$cible) dans les semaines '
-          'suivantes, sans dépasser le volume horaire affecté à chaque '
-          'enseignant ?',
-      action: 'Completer',
-      danger: false,
+    final incluses = <int>{...restantes};
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setStateDialog) => AlertDialog(
+          title: const Text('Completer l’emploi du temps'),
+          content: SizedBox(
+            width: 480,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Répéter les séances de '
+                  '${app.libelleSemaine(app.semaine, semestreId: semestreRefId)} '
+                  '(${_libellesModes[_mode] ?? _mode}$cible) dans les semaines '
+                  'cochées, sans dépasser le volume horaire affecté à chaque '
+                  'enseignant.',
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Text(
+                      'Semaines restantes (${incluses.length}/${restantes.length})',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: () =>
+                          setStateDialog(() => incluses.addAll(restantes)),
+                      child: const Text('Tout inclure'),
+                    ),
+                    TextButton(
+                      onPressed: () => setStateDialog(() => incluses.clear()),
+                      child: const Text('Tout exclure'),
+                    ),
+                  ],
+                ),
+                const Divider(height: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        for (final numero in restantes)
+                          CheckboxListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            value: incluses.contains(numero),
+                            onChanged: (v) => setStateDialog(() {
+                              if (v == true) {
+                                incluses.add(numero);
+                              } else {
+                                incluses.remove(numero);
+                              }
+                            }),
+                            title: Text(
+                              app.libelleSemaine(
+                                numero,
+                                semestreId: semestreRefId,
+                              ),
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: incluses.isEmpty
+                  ? null
+                  : () => Navigator.pop(context, true),
+              child: const Text('Completer'),
+            ),
+          ],
+        ),
+      ),
     );
-    if (!confirme || !mounted) return;
+    if (confirme != true || !mounted) return;
 
+    final exclues = <int>[
+      for (final numero in restantes)
+        if (!incluses.contains(numero)) numero,
+    ];
     final groupe = _groupeParParite(app);
     final semestres = groupe
         ? _semestresParite(app)
@@ -590,13 +696,14 @@ class _TimetablePageState extends State<TimetablePage> {
     setState(() => _complementEnCours = true);
     try {
       final resultat = await app.api.post('/seances/completer', {
-        'semestre_id': app.semestreId,
+        'semestre_id': semestreRefId,
         'semaine': app.semaine,
         'mode': _mode,
         'cible_id': _cibleId,
         'parite': _parite,
         if (semestres != null && semestres.isNotEmpty)
           'semestre_ids': semestres,
+        'semaines_exclues': exclues,
       });
       await _charger();
       if (!mounted) return;

@@ -486,11 +486,13 @@ class ComplementSeancesRequest(BaseModel):
     cible_id: Optional[int] = None
     parite: str = "tous"
     semestre_ids: Optional[list[int]] = None
+    semaines_exclues: list[int] = Field(default_factory=list)
 
 
 class ComplementSeancesOut(BaseModel):
     creees: int
     semaines: list[int] = []
+    semaines_exclues: list[int] = []
     conflits: int = 0
     deja_presentes: int = 0
     budget_atteint: int = 0

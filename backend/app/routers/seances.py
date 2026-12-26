@@ -519,8 +519,9 @@ def completer_emploi_du_temps(
     """Répète les séances de la semaine affichée dans les semaines restantes.
 
     Les filtres en cours (Affichage/cible, Niveau, Semaine, parité) déterminent
-    les séances modèle. Chaque copie respecte les conflits de ressources et le
-    volume horaire total affecté à chaque enseignant.
+    les séances modèle. Les semaines exclues par l'utilisateur sont ignorées.
+    Chaque copie respecte les conflits de ressources et le volume horaire total
+    affecté à chaque enseignant.
     """
     return completer_seances(db, payload)
 

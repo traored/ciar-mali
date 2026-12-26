@@ -3,7 +3,8 @@
 Le bouton « Completer » prend comme modèle les séances affichées pour la
 semaine et les filtres en cours (Affichage / cible, Niveau, Semaine, parité),
 puis les recopie dans les semaines civiles postérieures jusqu'à la fin des
-semestres affichés. Deux garde-fous s'appliquent à chaque séance créée :
+semestres affichés, à l'exception des semaines exclues par l'utilisateur.
+Deux garde-fous s'appliquent à chaque séance créée :
 
 * aucun conflit de salle, d'enseignant ou de groupe (contrôle sur la semaine
   civile, tous semestres confondus, comme le générateur d'emploi du temps) ;
@@ -187,12 +188,16 @@ def completer_seances(db: Session, payload) -> dict:
         raise HTTPException(400, "Sélectionnez une cible pour compléter l'emploi du temps")
 
     reference, semestres = _semestres_affiches(db, payload)
+    semaines_exclues = sorted(
+        {int(numero) for numero in (payload.semaines_exclues or []) if int(numero) > payload.semaine}
+    )
     lundi_source = lundi_semaine(reference, payload.semaine)
     sources = _seances_source(db, semestres, lundi_source, mode, payload.cible_id)
     if not sources:
         return {
             "creees": 0,
             "semaines": [],
+            "semaines_exclues": semaines_exclues,
             "conflits": 0,
             "deja_presentes": 0,
             "budget_atteint": 0,
@@ -223,6 +228,14 @@ def completer_seances(db: Session, payload) -> dict:
     lundi_cible = lundi_source + timedelta(weeks=1)
 
     while lundi_cible <= lundi_max:
+        # Les semaines exclues sont exprimées dans la numérotation du semestre
+        # de référence, c'est-à-dire celle du filtre « Semaine » de l'interface.
+        numero_reference = _semaines_par_lundi(
+            db, lundi_cible, semestres=[reference]
+        ).get(reference.id)
+        if numero_reference is None or numero_reference in semaines_exclues:
+            lundi_cible += timedelta(weeks=1)
+            continue
         correspondances = _semaines_par_lundi(db, lundi_cible, semestres=semestres)
         for source in sources:
             numero = correspondances.get(source.semestre_id)
@@ -316,6 +329,10 @@ def completer_seances(db: Session, payload) -> dict:
         parties.append(f"{conflits} ignorée(s) pour conflit de ressource.")
     if deja_presentes:
         parties.append(f"{deja_presentes} déjà présente(s).")
+    if semaines_exclues:
+        parties.append(
+            "Semaine(s) exclue(s) : " + ", ".join(str(n) for n in semaines_exclues) + "."
+        )
     if enseignants_limites:
         parties.append(
             "Volume atteint pour : " + ", ".join(sorted(enseignants_limites)) + "."
@@ -324,6 +341,7 @@ def completer_seances(db: Session, payload) -> dict:
     return {
         "creees": creees,
         "semaines": sorted(semaines_reference),
+        "semaines_exclues": semaines_exclues,
         "conflits": conflits,
         "deja_presentes": deja_presentes,
         "budget_atteint": budget_atteint,
