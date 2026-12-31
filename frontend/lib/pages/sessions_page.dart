@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../api/api_client.dart';
 import '../state/app_state.dart';
 import '../state/semestres_parite.dart';
 import '../theme.dart';
@@ -1222,6 +1223,9 @@ class _SessionFormDialogState extends State<SessionFormDialog> {
   late int _semestreId;
   late int _semaine;
   int? _creneauId;
+
+  /// Créneaux supplémentaires selectionCreneaux via « Plus de Créneaux » (création seule).
+  final Set<int> _creneauxSupplementaires = {};
   int? _salleId;
   int? _enseignantId;
   int? _ecueId;
@@ -1744,28 +1748,55 @@ class _SessionFormDialogState extends State<SessionFormDialog> {
                       ),
                       const SizedBox(width: 14),
                       Expanded(
-                        child: DropdownButtonFormField<int>(
-                          initialValue:
-                              app.creneaux.any((c) => c['id'] == _creneauId)
-                              ? _creneauId
-                              : null,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Créneau',
-                          ),
-                          items: [
-                            for (final c in app.creneaux)
-                              DropdownMenuItem(
-                                value: c['id'] as int,
-                                child: Text(
-                                  app.libelleCreneau(c['id']),
-                                  overflow: TextOverflow.ellipsis,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            DropdownButtonFormField<int>(
+                              initialValue:
+                                  app.creneaux.any((c) => c['id'] == _creneauId)
+                                  ? _creneauId
+                                  : null,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Créneau',
+                              ),
+                              items: [
+                                for (final c in app.creneaux)
+                                  DropdownMenuItem(
+                                    value: c['id'] as int,
+                                    child: Text(
+                                      app.libelleCreneau(c['id']),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                              ],
+                              validator: (v) =>
+                                  v == null ? 'Choisissez un créneau' : null,
+                              onChanged: (v) => setState(() {
+                                _creneauId = v;
+                                _creneauxSupplementaires.remove(v);
+                              }),
+                            ),
+                            if (!_edition) ...[
+                              const SizedBox(height: 6),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: OutlinedButton.icon(
+                                  onPressed: _ouvrirPlusDeCreneaux,
+                                  icon: const Icon(
+                                    Icons.add_circle_outline,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                    _creneauxSupplementaires.isEmpty
+                                        ? 'Plus de Créneaux'
+                                        : 'Plus de Créneaux '
+                                            '(${_creneauxSupplementaires.length})',
+                                  ),
                                 ),
                               ),
+                            ],
                           ],
-                          validator: (v) =>
-                              v == null ? 'Choisissez un créneau' : null,
-                          onChanged: (v) => setState(() => _creneauId = v),
                         ),
                       ),
                     ],
@@ -1992,6 +2023,100 @@ class _SessionFormDialogState extends State<SessionFormDialog> {
     );
   }
 
+  /// Sélectionne des créneaux supplémentaires à créer en plus du champ Créneau.
+  Future<void> _ouvrirPlusDeCreneaux() async {
+    final app = widget.app;
+    final selection = await showDialog<Set<int>>(
+      context: context,
+      builder: (dialogContext) {
+        final selectionCreneaux = <int>{..._creneauxSupplementaires};
+        return StatefulBuilder(
+          builder: (dialogContext, setStateDialog) => AlertDialog(
+            title: const Text('Plus de Créneaux'),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_creneauId != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        'Créneau principal : ${app.libelleCreneau(_creneauId)}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  Text(
+                    'Sélectionnez les créneaux supplémentaires à créer avec '
+                    'les mêmes informations.',
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Text(
+                        'Créneaux supplémentaires (${selectionCreneaux.length})',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: () =>
+                            setStateDialog(() => selectionCreneaux.clear()),
+                        child: const Text('Tout décocher'),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 320),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        children: [
+                          for (final c in app.creneaux)
+                            if (c['id'] != _creneauId)
+                              CheckboxListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                value: selectionCreneaux.contains(c['id']),
+                                onChanged: (v) => setStateDialog(() {
+                                  if (v == true) {
+                                    selectionCreneaux.add(c['id'] as int);
+                                  } else {
+                                    selectionCreneaux.remove(c['id']);
+                                  }
+                                }),
+                                title: Text(
+                                  app.libelleCreneau(c['id']),
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                              ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Annuler'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, selectionCreneaux),
+                child: const Text('Valider'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (selection == null) return;
+    setState(() => _creneauxSupplementaires
+      ..clear()
+      ..addAll(selection));
+  }
+
   Future<void> _enregistrer() async {
     if (!_formKey.currentState!.validate()) return;
     if (_enseignantId == null) {
@@ -2008,6 +2133,7 @@ class _SessionFormDialogState extends State<SessionFormDialog> {
       _enregistrement = true;
       _erreur = null;
     });
+    final app = widget.app;
     try {
       final payload = {
         'semestre_id': _semestreId,
@@ -2025,28 +2151,73 @@ class _SessionFormDialogState extends State<SessionFormDialog> {
       late String message;
       if (_edition) {
         payload.remove('verrouillee');
-        await widget.app.api.put('/seances/${widget.seance!['id']}', payload);
+        await app.api.put('/seances/${widget.seance!['id']}', payload);
         message = 'Séance modifiée pour la semaine $_semaine uniquement';
-      } else if (_reguliere) {
-        payload['semaine_fin'] = _semaineFin;
-        final resultat = await widget.app.api.post(
-          '/seances/reguliere',
-          payload,
-        );
-        message = '${resultat['message'] ?? 'Séances régulières créées.'}';
-        final conflits = resultat['conflits'];
-        if (conflits is List && conflits.isNotEmpty) {
-          final semaines = conflits
-              .map((conflit) => conflit is Map ? conflit['semaine'] : conflit)
-              .join(', ');
-          message += ' Semaine(s) ignorée(s) : $semaines.';
-        }
       } else {
-        await widget.app.api.post('/seances', payload);
-        message = 'Séance créée pour la semaine $_semaine';
+        // Le créneau du champ principal est toujours inclus, suivi des
+        // créneaux supplémentaires selectionCreneaux dans « Plus de Créneaux ».
+        final creneaux = <int?>[
+          _creneauId,
+          for (final c in app.creneaux)
+            if (_creneauxSupplementaires.contains(c['id'])) c['id'] as int,
+        ];
+        if (_reguliere) {
+          payload['semaine_fin'] = _semaineFin;
+        }
+        final conflitsParCreneau = <String>[];
+        final creeesParCreneau = <String>[];
+        for (final creneauId in creneaux) {
+          final corps = {...payload, 'creneau_id': creneauId};
+          try {
+            if (_reguliere) {
+              final resultat = await app.api.post('/seances/reguliere', corps);
+              final parties = <String>[
+                '${app.libelleCreneau(creneauId)} : '
+                    '${resultat['message'] ?? 'Séances régulières créées.'}',
+              ];
+              final conflits = resultat['conflits'];
+              if (conflits is List && conflits.isNotEmpty) {
+                final semaines = conflits
+                    .map(
+                      (conflit) =>
+                          conflit is Map ? conflit['semaine'] : conflit,
+                    )
+                    .join(', ');
+                parties.add('Semaine(s) ignorée(s) : $semaines.');
+              }
+              creeesParCreneau.add(parties.join(' '));
+            } else {
+              await app.api.post('/seances', corps);
+              creeesParCreneau.add(app.libelleCreneau(creneauId));
+            }
+          } on ApiException catch (e) {
+            if (e.code == 409 && creneaux.length > 1) {
+              conflitsParCreneau.add(app.libelleCreneau(creneauId));
+            } else {
+              rethrow;
+            }
+          }
+        }
+        if (creneaux.length == 1) {
+          if (_reguliere) {
+            message = creeesParCreneau.first;
+          } else {
+            message = 'Séance créée pour la semaine $_semaine';
+          }
+        } else {
+          message = _reguliere
+              ? creeesParCreneau.join(' ')
+              : '${creeesParCreneau.length} séance(s) créée(s) pour la '
+                  'semaine $_semaine (créneaux : ${creeesParCreneau.join(', ')}).';
+          if (conflitsParCreneau.isNotEmpty) {
+            message += ' Créneau(x) ignoré(s) pour conflit : '
+                '${conflitsParCreneau.join(', ')}.';
+          }
+        }
       }
       if (mounted) Navigator.pop(context, message);
-    } catch (e) {
+    } catch (e, stack) {
+      debugPrint('Erreur création séance : $e\n$stack');
       if (mounted) {
         setState(() {
           _erreur = e.toString();
