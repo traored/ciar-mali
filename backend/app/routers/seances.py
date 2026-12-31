@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..complement import completer_seances
+from ..suppression import supprimer_seances
 from ..database import get_db
 from ..models import Creneau, ECUE, Enseignant, Groupe, Niveau, Salle, Seance, Semestre, UE, Utilisateur
 from ..models import Affectation
@@ -18,6 +19,8 @@ from ..schemas import (
     SeanceUpdate,
     StatutUpdate,
     SuiviCoursUpdate,
+    SupprimerSeancesOut,
+    SupprimerSeancesRequest,
 )
 from ..scheduler import (
     conflits,
@@ -524,6 +527,21 @@ def completer_emploi_du_temps(
     affecté à chaque enseignant.
     """
     return completer_seances(db, payload)
+
+
+@router.post("/supprimer", response_model=SupprimerSeancesOut)
+def supprimer_emploi_du_temps(
+    payload: SupprimerSeancesRequest,
+    db: Session = Depends(get_db),
+    _: Utilisateur = Depends(admin_ou_gestionnaire),
+):
+    """Supprime les séances planifiées non verrouillées des semaines cochées.
+
+    Les séances annulées, effectuées ou verrouillées sont conservées. Les
+    filtres en cours (Affichage/cible, Niveau, Semaine, parité) limitent le
+    périmètre comme pour « Completer ».
+    """
+    return supprimer_seances(db, payload)
 
 
 @router.put("/{seance_id}", response_model=SeanceOut)

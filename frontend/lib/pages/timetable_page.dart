@@ -42,6 +42,9 @@ class _TimetablePageState extends State<TimetablePage> {
   /// Une répétition des séances vers les semaines suivantes est en cours.
   bool _complementEnCours = false;
 
+  /// Une suppression massive de séances est en cours.
+  bool _suppressionEnCours = false;
+
   /// Défilement vertical de la page et horizontal de la grille : les deux
   /// barres restent visibles pour les utilisateurs web.
   final ScrollController _defilementPage = ScrollController();
@@ -552,6 +555,13 @@ class _TimetablePageState extends State<TimetablePage> {
     }
   }
 
+  /// Semestre de référence pour la numérotation des semaines affichées.
+  int? _semestreReferenceId(AppState app) {
+    final reference = _groupeParParite(app) ? _semestreReference(app) : null;
+    final idReference = reference == null ? null : reference['id'];
+    return idReference is int ? idReference : app.semestreId;
+  }
+
   /// Semaines proposées par le filtre « Semaine » après la semaine sélectionnée.
   List<int> _semainesRestantes(AppState app) {
     final nombreSemaines = _groupeParParite(app)
@@ -564,66 +574,55 @@ class _TimetablePageState extends State<TimetablePage> {
     ];
   }
 
-  /// Répète les séances de la semaine affichée (selon les filtres en cours)
-  /// dans les semaines restantes cochées, dans la limite du volume horaire
-  /// affecté à chaque enseignant.
-  Future<void> _completer(AppState app) async {
-    final reference = _groupeParParite(app) ? _semestreReference(app) : null;
-    final idReference = reference == null ? null : reference['id'];
-    final int? semestreRefId =
-        idReference is int ? idReference : app.semestreId;
-    if (app.semestreId == null || semestreRefId == null) return;
-
-    final restantes = _semainesRestantes(app);
-    if (restantes.isEmpty) {
-      afficherMessage(
-        context,
-        'Aucune semaine restante à compléter après la semaine sélectionnée.',
-        erreur: true,
-      );
-      return;
-    }
-
+  /// Libellé de la cible active (niveau, groupe, enseignant, salle).
+  String _libelleCibleActive(AppState app) {
     final options = _optionsCibles(app);
-    final cible = _cibleId == null
-        ? ''
-        : ' · ${_libelleCible(
-            app,
-            options.firstWhere(
-              (element) => element['id'] == _cibleId,
-              orElse: () => const <String, dynamic>{},
-            ),
-          )}';
-    final incluses = <int>{...restantes};
+    if (_cibleId == null) return '';
+    return ' · ${_libelleCible(
+      app,
+      options.firstWhere(
+        (element) => element['id'] == _cibleId,
+        orElse: () => const <String, dynamic>{},
+      ),
+    )}';
+  }
+
+  /// Dialogue commun de sélection des semaines pour « Completer » et
+  /// « Supprimer ». Renvoie les semaines cochées, ou `null` si annulé.
+  Future<List<int>?> _dialogueSemaines(
+    AppState app, {
+    required int semestreRefId,
+    required String titre,
+    required String message,
+    required String libelleListe,
+    required List<int> semaines,
+    required String action,
+    bool danger = false,
+  }) async {
+    final incluses = <int>{...semaines};
     final confirme = await showDialog<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setStateDialog) => AlertDialog(
-          title: const Text('Completer l’emploi du temps'),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setStateDialog) => AlertDialog(
+          title: Text(titre),
           content: SizedBox(
             width: 480,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Répéter les séances de '
-                  '${app.libelleSemaine(app.semaine, semestreId: semestreRefId)} '
-                  '(${_libellesModes[_mode] ?? _mode}$cible) dans les semaines '
-                  'cochées, sans dépasser le volume horaire affecté à chaque '
-                  'enseignant.',
-                ),
+                Text(message),
                 const SizedBox(height: 12),
                 Row(
                   children: [
                     Text(
-                      'Semaines restantes (${incluses.length}/${restantes.length})',
+                      '$libelleListe (${incluses.length}/${semaines.length})',
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     const Spacer(),
                     TextButton(
                       onPressed: () =>
-                          setStateDialog(() => incluses.addAll(restantes)),
+                          setStateDialog(() => incluses.addAll(semaines)),
                       child: const Text('Tout inclure'),
                     ),
                     TextButton(
@@ -638,7 +637,7 @@ class _TimetablePageState extends State<TimetablePage> {
                   child: SingleChildScrollView(
                     child: Column(
                       children: [
-                        for (final numero in restantes)
+                        for (final numero in semaines)
                           CheckboxListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
@@ -667,25 +666,34 @@ class _TimetablePageState extends State<TimetablePage> {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context, false),
+              onPressed: () => Navigator.pop(dialogContext, false),
               child: const Text('Annuler'),
             ),
             FilledButton(
+              style: danger
+                  ? FilledButton.styleFrom(
+                      backgroundColor:
+                          Theme.of(dialogContext).colorScheme.error,
+                    )
+                  : null,
               onPressed: incluses.isEmpty
                   ? null
-                  : () => Navigator.pop(context, true),
-              child: const Text('Completer'),
+                  : () => Navigator.pop(dialogContext, true),
+              child: Text(action),
             ),
           ],
         ),
       ),
     );
-    if (confirme != true || !mounted) return;
+    if (confirme != true) return null;
+    return [for (final numero in semaines) if (incluses.contains(numero)) numero];
+  }
 
-    final exclues = <int>[
-      for (final numero in restantes)
-        if (!incluses.contains(numero)) numero,
-    ];
+  /// Paramètres communs aux actions de masse « Completer » et « Supprimer ».
+  Map<String, dynamic> _parametresSemaines(
+    AppState app,
+    int semestreRefId,
+  ) {
     final groupe = _groupeParParite(app);
     final semestres = groupe
         ? _semestresParite(app)
@@ -693,16 +701,57 @@ class _TimetablePageState extends State<TimetablePage> {
               .whereType<int>()
               .toList()
         : null;
+    return {
+      'semestre_id': semestreRefId,
+      'semaine': app.semaine,
+      'mode': _mode,
+      'cible_id': _cibleId,
+      'parite': _parite,
+      if (semestres != null && semestres.isNotEmpty)
+        'semestre_ids': semestres,
+    };
+  }
+
+  /// Répète les séances de la semaine affichée (selon les filtres en cours)
+  /// dans les semaines restantes cochées, dans la limite du volume horaire
+  /// affecté à chaque enseignant.
+  Future<void> _completer(AppState app) async {
+    final semestreRefId = _semestreReferenceId(app);
+    if (app.semestreId == null || semestreRefId == null) return;
+
+    final restantes = _semainesRestantes(app);
+    if (restantes.isEmpty) {
+      afficherMessage(
+        context,
+        'Aucune semaine restante à compléter après la semaine sélectionnée.',
+        erreur: true,
+      );
+      return;
+    }
+
+    final choisies = await _dialogueSemaines(
+      app,
+      semestreRefId: semestreRefId,
+      titre: 'Completer l’emploi du temps',
+      message: 'Répéter les séances de '
+          '${app.libelleSemaine(app.semaine, semestreId: semestreRefId)} '
+          '(${_libellesModes[_mode] ?? _mode}${_libelleCibleActive(app)}) '
+          'dans les semaines cochées, sans dépasser le volume horaire affecté '
+          'à chaque enseignant.',
+      libelleListe: 'Semaines restantes',
+      semaines: restantes,
+      action: 'Completer',
+    );
+    if (choisies == null || !mounted) return;
+
+    final exclues = <int>[
+      for (final numero in restantes)
+        if (!choisies.contains(numero)) numero,
+    ];
     setState(() => _complementEnCours = true);
     try {
       final resultat = await app.api.post('/seances/completer', {
-        'semestre_id': semestreRefId,
-        'semaine': app.semaine,
-        'mode': _mode,
-        'cible_id': _cibleId,
-        'parite': _parite,
-        if (semestres != null && semestres.isNotEmpty)
-          'semestre_ids': semestres,
+        ..._parametresSemaines(app, semestreRefId),
         'semaines_exclues': exclues,
       });
       await _charger();
@@ -715,6 +764,48 @@ class _TimetablePageState extends State<TimetablePage> {
       if (mounted) afficherMessage(context, e.toString(), erreur: true);
     } finally {
       if (mounted) setState(() => _complementEnCours = false);
+    }
+  }
+
+  /// Supprime les séances planifiées non verrouillées des semaines cochées,
+  /// à partir de la semaine sélectionnée (selon les filtres en cours).
+  Future<void> _supprimer(AppState app) async {
+    final semestreRefId = _semestreReferenceId(app);
+    if (app.semestreId == null || semestreRefId == null) return;
+
+    final semaines = [app.semaine, ..._semainesRestantes(app)];
+    final choisies = await _dialogueSemaines(
+      app,
+      semestreRefId: semestreRefId,
+      titre: 'Supprimer des séances',
+      message: 'Supprimer les séances planifiées non verrouillées de '
+          '${app.libelleSemaine(app.semaine, semestreId: semestreRefId)} '
+          '(${_libellesModes[_mode] ?? _mode}${_libelleCibleActive(app)}) '
+          'dans les semaines cochées. Les séances annulées, effectuées ou '
+          'verrouillées sont conservées.',
+      libelleListe: 'Semaines à supprimer',
+      semaines: semaines,
+      action: 'Supprimer',
+      danger: true,
+    );
+    if (choisies == null || !mounted) return;
+
+    setState(() => _suppressionEnCours = true);
+    try {
+      final resultat = await app.api.post('/seances/supprimer', {
+        ..._parametresSemaines(app, semestreRefId),
+        'semaines': choisies,
+      });
+      await _charger();
+      if (!mounted) return;
+      afficherMessage(
+        context,
+        '${resultat['message'] ?? 'Séances supprimées.'}',
+      );
+    } catch (e) {
+      if (mounted) afficherMessage(context, e.toString(), erreur: true);
+    } finally {
+      if (mounted) setState(() => _suppressionEnCours = false);
     }
   }
 
@@ -836,6 +927,19 @@ class _TimetablePageState extends State<TimetablePage> {
                           )
                         : const Icon(Icons.repeat_on_outlined, size: 18),
                     label: const Text('Completer'),
+                  ),
+                if (app.peutModifier)
+                  OutlinedButton.icon(
+                    onPressed:
+                        _suppressionEnCours ? null : () => _supprimer(app),
+                    icon: _suppressionEnCours
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.delete_outline, size: 18),
+                    label: const Text('Supprimer'),
                   ),
                 if (app.peutModifier || app.estSuperviseur)
                   OutlinedButton.icon(

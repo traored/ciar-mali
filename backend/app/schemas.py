@@ -500,6 +500,27 @@ class ComplementSeancesOut(BaseModel):
     message: str
 
 
+class SupprimerSeancesRequest(BaseModel):
+    """Paramètres du bouton « Supprimer » de l'emploi du temps."""
+
+    semestre_id: int
+    semaine: int = Field(ge=1)
+    mode: str = "niveau"
+    cible_id: Optional[int] = None
+    parite: str = "tous"
+    semestre_ids: Optional[list[int]] = None
+    semaines: list[int] = Field(default_factory=list)
+
+
+class SupprimerSeancesOut(BaseModel):
+    supprimees: int
+    semaines: list[int] = []
+    conservees_effectuees: int = 0
+    conservees_verrouillees: int = 0
+    conservees_annulees: int = 0
+    message: str
+
+
 class SeanceUpdate(BaseModel):
     semestre_id: Optional[int] = None
     semaine: Optional[int] = None
