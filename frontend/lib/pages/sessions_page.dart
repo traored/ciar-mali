@@ -1468,18 +1468,17 @@ class _SessionFormDialogState extends State<SessionFormDialog> {
     final examenOuDevoir = _type == 'DEVOIR' || _type == 'EXAMEN';
     final taille = MediaQuery.sizeOf(context);
     return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 0),
-      contentPadding: const EdgeInsets.fromLTRB(24, 18, 24, 6),
+      contentPadding: const EdgeInsets.fromLTRB(24, 18, 24, 0),
       actionsPadding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
       title: Text(
         _edition ? 'Modifier la séance' : 'Nouvelle séance',
         style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
       ),
       content: SizedBox(
-        width: 740,
+        width: 680,
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: taille.height * 0.78),
+          constraints: BoxConstraints(maxHeight: taille.height * 0.72),
           child: Form(
             key: _formKey,
             child: SingleChildScrollView(
